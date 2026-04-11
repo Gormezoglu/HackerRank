@@ -265,6 +265,54 @@
             margin-bottom: 20px;
             font-size: 0.85rem;
         }
+
+        .resolution-info {
+            margin-top: 12px;
+            padding: 10px 14px;
+            border-radius: 8px;
+            font-size: 0.82rem;
+            display: none;
+        }
+
+        .resolution-info.good {
+            display: block;
+            background: rgba(74, 222, 128, 0.08);
+            border: 1px solid rgba(74, 222, 128, 0.3);
+            color: #4ade80;
+        }
+
+        .resolution-info.acceptable {
+            display: block;
+            background: rgba(251, 191, 36, 0.08);
+            border: 1px solid rgba(251, 191, 36, 0.3);
+            color: #fbbf24;
+        }
+
+        .resolution-info.low {
+            display: block;
+            background: rgba(248, 113, 113, 0.08);
+            border: 1px solid rgba(248, 113, 113, 0.3);
+            color: #f87171;
+        }
+
+        .res-warning-badge {
+            display: inline-block;
+            font-size: 0.75rem;
+            padding: 2px 8px;
+            border-radius: 4px;
+            margin-left: 6px;
+            vertical-align: middle;
+        }
+
+        .res-warning-badge.low {
+            background: rgba(248, 113, 113, 0.15);
+            color: #f87171;
+        }
+
+        .res-warning-badge.acceptable {
+            background: rgba(251, 191, 36, 0.15);
+            color: #fbbf24;
+        }
     </style>
 </head>
 <body>
@@ -289,6 +337,7 @@
                     <div class="filename" id="fileName" style="display:none"></div>
                     <img class="preview-img" id="previewImg" style="display:none" alt="Preview">
                 </div>
+                <div class="resolution-info" id="resolutionInfo"></div>
             </div>
 
             <!-- Product Types -->
@@ -364,7 +413,18 @@
         const previewImg = document.getElementById('previewImg');
         const btnPublish = document.getElementById('btnPublish');
         const statusBar = document.getElementById('statusBar');
+        const resolutionInfo = document.getElementById('resolutionInfo');
         const form = document.getElementById('publishForm');
+
+        // Recommended print area sizes per product (width x height in px)
+        const printAreaSizes = {
+            tshirt:     { w: 3153, h: 3995, label: 'T-Shirt' },
+            phone_case: { w: 1300, h: 2000, label: 'Phone Case' },
+            mug:        { w: 3543, h: 1535, label: 'Mug' },
+        };
+
+        let uploadedImageWidth = 0;
+        let uploadedImageHeight = 0;
 
         // Drag and drop
         dropZone.addEventListener('dragover', (e) => {
@@ -391,19 +451,98 @@
             }
         });
 
+        // Re-check resolution when product selection changes
+        document.querySelectorAll('.product-option input').forEach(cb => {
+            cb.addEventListener('change', () => checkResolution());
+        });
+
         function handleFileSelect(file) {
             fileName.textContent = file.name;
             fileName.style.display = 'block';
             dropZone.classList.add('has-file');
             btnPublish.disabled = false;
 
-            // Show preview
+            // Show preview and read dimensions
             const reader = new FileReader();
             reader.onload = (e) => {
                 previewImg.src = e.target.result;
                 previewImg.style.display = 'block';
+
+                // Read actual image dimensions
+                const img = new Image();
+                img.onload = () => {
+                    uploadedImageWidth = img.naturalWidth;
+                    uploadedImageHeight = img.naturalHeight;
+                    checkResolution();
+                };
+                img.src = e.target.result;
             };
             reader.readAsDataURL(file);
+        }
+
+        function checkResolution() {
+            if (!uploadedImageWidth || !uploadedImageHeight) {
+                resolutionInfo.style.display = 'none';
+                return;
+            }
+
+            const selectedProducts = [];
+            document.querySelectorAll('.product-option input:checked').forEach(cb => {
+                selectedProducts.push(cb.value);
+            });
+
+            if (selectedProducts.length === 0) {
+                resolutionInfo.style.display = 'none';
+                return;
+            }
+
+            let worstQuality = 'good';
+            let details = [];
+
+            for (const pt of selectedProducts) {
+                const area = printAreaSizes[pt];
+                if (!area) continue;
+
+                const wRatio = uploadedImageWidth / area.w;
+                const hRatio = uploadedImageHeight / area.h;
+                const coverage = Math.min(wRatio, hRatio);
+                const pct = Math.round(coverage * 100);
+
+                let quality, icon;
+                if (coverage >= 0.9) {
+                    quality = 'good';
+                    icon = '&#10003;';
+                } else if (coverage >= 0.5) {
+                    quality = 'acceptable';
+                    icon = '&#9888;';
+                } else {
+                    quality = 'low';
+                    icon = '&#10007;';
+                }
+
+                // Track worst quality across products
+                if (quality === 'low') worstQuality = 'low';
+                else if (quality === 'acceptable' && worstQuality !== 'low') worstQuality = 'acceptable';
+
+                details.push(
+                    `${icon} <strong>${area.label}</strong>: ${uploadedImageWidth}x${uploadedImageHeight}px ` +
+                    `(${pct}% of ${area.w}x${area.h}px` +
+                    (quality !== 'good' ? ` — recommend ${area.w}x${area.h}px` : '') + `)`
+                );
+            }
+
+            let header;
+            if (worstQuality === 'good') {
+                header = '&#10003; Image resolution looks great for the selected products!';
+            } else if (worstQuality === 'acceptable') {
+                header = '&#9888; Image resolution is a bit low — print may appear slightly soft.';
+            } else {
+                header = '&#10007; Image resolution is too low — print will likely appear blurry!';
+            }
+
+            resolutionInfo.className = 'resolution-info ' + worstQuality;
+            resolutionInfo.innerHTML = `<div style="margin-bottom:6px">${header}</div>` +
+                details.join('<br>');
         }
 
         // Form submission
@@ -453,6 +592,11 @@
                         html += `<div class="result-item">${icon} <strong>${r.product_type}</strong>: ${r.status}`;
                         if (r.product_id) html += ` (ID: ${r.product_id})`;
                         if (r.message) html += ` — ${r.message}`;
+                        if (r.resolution_warning) {
+                            const w = r.resolution_warning;
+                            const cls = w.quality === 'low' ? 'low' : 'acceptable';
+                            html += `<span class="res-warning-badge ${cls}">${w.quality === 'low' ? '&#10007;' : '&#9888;'} ${w.coverage_pct}% resolution</span>`;
+                        }
                         html += '</div>';
                     });
                     showStatus('success', html);

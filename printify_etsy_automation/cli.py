@@ -70,6 +70,10 @@ def cmd_publish(args):
             print(f"    Product ID: {r['product_id']}")
         if "message" in r:
             print(f"    Message: {r['message']}")
+        if "resolution_warning" in r:
+            warn = r["resolution_warning"]
+            severity = "WARNING" if warn["quality"] == "low" else "Note"
+            print(f"    [{severity}] {warn['message']}")
     print()
 
 

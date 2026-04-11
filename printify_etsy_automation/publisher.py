@@ -7,6 +7,7 @@ from .products import (
     PRODUCTS,
     build_print_areas,
     build_variants,
+    check_resolution,
     compute_scale,
     extract_placeholder_size,
 )
@@ -140,12 +141,23 @@ def publish_design(
                 f"Scale: 1.0 (install Pillow for smart scaling)"
             )
 
-        # Step 4: Build print areas
+        # Step 4: Check resolution quality
+        resolution_warning = None
+        if ph_size and image_dims:
+            img_w, img_h = image_dims
+            ph_w, ph_h = ph_size
+            res_check = check_resolution(img_w, img_h, ph_w, ph_h)
+            if res_check["quality"] != "good":
+                resolution_warning = res_check
+                icon = "!!" if res_check["quality"] == "low" else "!"
+                print(f"  [{icon}] {res_check['message']}")
+
+        # Step 5: Build print areas
         print_areas = build_print_areas(
             image_id, blueprint.print_area_key, variant_ids, scale=scale
         )
 
-        # Step 5: Create the product
+        # Step 6: Create the product
         product = client.create_product(
             blueprint_id=blueprint.blueprint_id,
             print_provider_id=blueprint.print_provider_id,
@@ -166,7 +178,16 @@ def publish_design(
             "status": "created",
         }
 
-        # Step 6: Publish to Etsy
+        if resolution_warning:
+            result["resolution_warning"] = {
+                "quality": resolution_warning["quality"],
+                "coverage_pct": resolution_warning["coverage_pct"],
+                "message": resolution_warning["message"],
+                "recommended_width": resolution_warning["recommended_width"],
+                "recommended_height": resolution_warning["recommended_height"],
+            }
+
+        # Step 7: Publish to Etsy
         if auto_publish:
             print(f"  Publishing to Etsy...")
             client.publish_product(product_id)

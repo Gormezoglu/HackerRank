@@ -151,6 +151,67 @@ def compute_scale(
         return 1.0
 
 
+def check_resolution(
+    image_width: int,
+    image_height: int,
+    placeholder_width: int,
+    placeholder_height: int,
+) -> dict:
+    """Check if the image resolution is sufficient for the print area.
+
+    Returns a dict with:
+        quality: "good", "acceptable", or "low"
+        coverage_pct: how much of the print area the image covers (%)
+        message: human-readable warning (empty if quality is good)
+        recommended_width: ideal width in pixels
+        recommended_height: ideal height in pixels
+    """
+    # Coverage = what % of the print area pixels the image can fill
+    # without upscaling (comparing area, not just one axis)
+    w_ratio = image_width / placeholder_width
+    h_ratio = image_height / placeholder_height
+    coverage = min(w_ratio, h_ratio)
+    coverage_pct = round(coverage * 100, 1)
+
+    recommended_width = placeholder_width
+    recommended_height = placeholder_height
+
+    if coverage >= 0.9:
+        return {
+            "quality": "good",
+            "coverage_pct": coverage_pct,
+            "message": "",
+            "recommended_width": recommended_width,
+            "recommended_height": recommended_height,
+        }
+    elif coverage >= 0.5:
+        return {
+            "quality": "acceptable",
+            "coverage_pct": coverage_pct,
+            "message": (
+                f"Image resolution is slightly low ({image_width}x{image_height}px, "
+                f"{coverage_pct}% of print area). "
+                f"Recommended: at least {recommended_width}x{recommended_height}px. "
+                f"Print may appear slightly soft."
+            ),
+            "recommended_width": recommended_width,
+            "recommended_height": recommended_height,
+        }
+    else:
+        return {
+            "quality": "low",
+            "coverage_pct": coverage_pct,
+            "message": (
+                f"WARNING: Image resolution is too low ({image_width}x{image_height}px, "
+                f"only {coverage_pct}% of print area). "
+                f"Recommended: at least {recommended_width}x{recommended_height}px. "
+                f"Print will likely appear blurry/pixelated!"
+            ),
+            "recommended_width": recommended_width,
+            "recommended_height": recommended_height,
+        }
+
+
 def build_print_areas(
     image_id: str,
     print_area_key: str = "front",
