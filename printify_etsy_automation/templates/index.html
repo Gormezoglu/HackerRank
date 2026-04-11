@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Printify → Etsy Publisher</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f0f0f;
+            color: #e0e0e0;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 720px;
+            margin: 0 auto;
+            padding: 40px 20px;
+        }
+
+        h1 {
+            font-size: 1.8rem;
+            font-weight: 700;
+            margin-bottom: 8px;
+            color: #fff;
+        }
+
+        .subtitle {
+            color: #888;
+            margin-bottom: 32px;
+            font-size: 0.95rem;
+        }
+
+        .card {
+            background: #1a1a1a;
+            border: 1px solid #2a2a2a;
+            border-radius: 12px;
+            padding: 24px;
+            margin-bottom: 20px;
+        }
+
+        .card h2 {
+            font-size: 1rem;
+            font-weight: 600;
+            margin-bottom: 16px;
+            color: #ccc;
+        }
+
+        /* Drop zone */
+        .drop-zone {
+            border: 2px dashed #333;
+            border-radius: 12px;
+            padding: 48px 24px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            position: relative;
+        }
+
+        .drop-zone:hover, .drop-zone.dragover {
+            border-color: #7c5cfc;
+            background: rgba(124, 92, 252, 0.05);
+        }
+
+        .drop-zone.has-file {
+            border-color: #4ade80;
+            background: rgba(74, 222, 128, 0.05);
+        }
+
+        .drop-zone input[type="file"] {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        .drop-zone .icon { font-size: 2.5rem; margin-bottom: 12px; }
+        .drop-zone .label { font-size: 0.95rem; color: #888; }
+        .drop-zone .filename { color: #4ade80; font-weight: 600; margin-top: 8px; }
+
+        .preview-img {
+            max-width: 200px;
+            max-height: 200px;
+            border-radius: 8px;
+            margin-top: 12px;
+        }
+
+        /* Product checkboxes */
+        .product-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 10px;
+        }
+
+        .product-option {
+            position: relative;
+        }
+
+        .product-option input {
+            position: absolute;
+            opacity: 0;
+        }
+
+        .product-option label {
+            display: block;
+            padding: 14px 16px;
+            background: #222;
+            border: 2px solid #333;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.15s;
+            text-align: center;
+        }
+
+        .product-option input:checked + label {
+            border-color: #7c5cfc;
+            background: rgba(124, 92, 252, 0.1);
+        }
+
+        .product-option label:hover {
+            border-color: #555;
+        }
+
+        .product-option .product-icon { font-size: 1.5rem; display: block; margin-bottom: 6px; }
+        .product-option .product-name { font-size: 0.85rem; color: #ccc; }
+
+        /* Inputs */
+        .form-group { margin-bottom: 14px; }
+
+        .form-group label {
+            display: block;
+            font-size: 0.85rem;
+            color: #888;
+            margin-bottom: 6px;
+        }
+
+        .form-group input, .form-group textarea {
+            width: 100%;
+            padding: 10px 14px;
+            background: #222;
+            border: 1px solid #333;
+            border-radius: 8px;
+            color: #e0e0e0;
+            font-size: 0.9rem;
+            font-family: inherit;
+        }
+
+        .form-group input:focus, .form-group textarea:focus {
+            outline: none;
+            border-color: #7c5cfc;
+        }
+
+        .form-group textarea { resize: vertical; min-height: 70px; }
+
+        .form-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+        }
+
+        /* Toggle */
+        .toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 0;
+        }
+
+        .toggle-label { font-size: 0.9rem; color: #ccc; }
+
+        .toggle {
+            position: relative;
+            width: 44px;
+            height: 24px;
+        }
+
+        .toggle input { opacity: 0; width: 0; height: 0; }
+
+        .toggle .slider {
+            position: absolute;
+            inset: 0;
+            background: #333;
+            border-radius: 24px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        .toggle .slider::before {
+            content: "";
+            position: absolute;
+            width: 18px;
+            height: 18px;
+            left: 3px;
+            bottom: 3px;
+            background: #fff;
+            border-radius: 50%;
+            transition: 0.2s;
+        }
+
+        .toggle input:checked + .slider { background: #7c5cfc; }
+        .toggle input:checked + .slider::before { transform: translateX(20px); }
+
+        /* Button */
+        .btn-publish {
+            width: 100%;
+            padding: 14px;
+            background: #7c5cfc;
+            color: #fff;
+            font-size: 1rem;
+            font-weight: 600;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .btn-publish:hover { background: #6a4ce0; }
+        .btn-publish:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* Status */
+        .status-bar {
+            display: none;
+            margin-top: 16px;
+            padding: 16px;
+            border-radius: 10px;
+            font-size: 0.9rem;
+        }
+
+        .status-bar.loading {
+            display: block;
+            background: rgba(124, 92, 252, 0.1);
+            border: 1px solid #7c5cfc;
+            color: #b8a5ff;
+        }
+
+        .status-bar.success {
+            display: block;
+            background: rgba(74, 222, 128, 0.1);
+            border: 1px solid #4ade80;
+            color: #4ade80;
+        }
+
+        .status-bar.error {
+            display: block;
+            background: rgba(248, 113, 113, 0.1);
+            border: 1px solid #f87171;
+            color: #f87171;
+        }
+
+        .result-item {
+            padding: 8px 0;
+            border-bottom: 1px solid #2a2a2a;
+        }
+
+        .result-item:last-child { border-bottom: none; }
+
+        .warning-banner {
+            background: rgba(251, 191, 36, 0.1);
+            border: 1px solid #fbbf24;
+            color: #fbbf24;
+            padding: 12px 16px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            font-size: 0.85rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Printify → Etsy Publisher</h1>
+        <p class="subtitle">Upload a design, pick your products, and publish to Etsy in one click.</p>
+
+        {% if not has_token %}
+        <div class="warning-banner">
+            Printify API token not configured. Add <code>PRINTIFY_API_TOKEN</code> to your <code>.env</code> file.
+        </div>
+        {% endif %}
+
+        <form id="publishForm" enctype="multipart/form-data">
+            <!-- Image Upload -->
+            <div class="card">
+                <h2>1. Upload Your Design</h2>
+                <div class="drop-zone" id="dropZone">
+                    <input type="file" name="image" id="imageInput" accept="image/png,image/jpeg">
+                    <div class="icon">&#x1F3A8;</div>
+                    <div class="label">Drag & drop your PNG or JPG here, or click to browse</div>
+                    <div class="filename" id="fileName" style="display:none"></div>
+                    <img class="preview-img" id="previewImg" style="display:none" alt="Preview">
+                </div>
+            </div>
+
+            <!-- Product Types -->
+            <div class="card">
+                <h2>2. Choose Products</h2>
+                <div class="product-grid">
+                    <div class="product-option">
+                        <input type="checkbox" name="product_tshirt" id="pt_tshirt" value="tshirt" checked>
+                        <label for="pt_tshirt">
+                            <span class="product-icon">&#x1F455;</span>
+                            <span class="product-name">T-Shirt</span>
+                        </label>
+                    </div>
+                    <div class="product-option">
+                        <input type="checkbox" name="product_phone_case" id="pt_phone_case" value="phone_case">
+                        <label for="pt_phone_case">
+                            <span class="product-icon">&#x1F4F1;</span>
+                            <span class="product-name">Phone Case</span>
+                        </label>
+                    </div>
+                    <div class="product-option">
+                        <input type="checkbox" name="product_mug" id="pt_mug" value="mug">
+                        <label for="pt_mug">
+                            <span class="product-icon">&#x2615;</span>
+                            <span class="product-name">Mug</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Details -->
+            <div class="card">
+                <h2>3. Product Details</h2>
+                <div class="form-group">
+                    <label for="title">Title</label>
+                    <input type="text" id="title" name="title" placeholder="e.g. Cool Cat Custom Design">
+                </div>
+                <div class="form-group">
+                    <label for="description">Description</label>
+                    <textarea id="description" name="description" placeholder="Product description for your Etsy listing..."></textarea>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="tags">Tags (comma-separated)</label>
+                        <input type="text" id="tags" name="tags" placeholder="custom, design, art">
+                    </div>
+                    <div class="form-group">
+                        <label for="price">Price ($)</label>
+                        <input type="number" id="price" name="price" step="0.01" min="0" placeholder="{{ default_price }}" value="{{ default_price }}">
+                    </div>
+                </div>
+                <div class="toggle-row">
+                    <span class="toggle-label">Auto-publish to Etsy</span>
+                    <label class="toggle">
+                        <input type="checkbox" id="autoPublish" name="auto_publish" checked>
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <button type="submit" class="btn-publish" id="btnPublish" disabled>
+                Upload &amp; Publish
+            </button>
+        </form>
+
+        <div class="status-bar" id="statusBar"></div>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('dropZone');
+        const imageInput = document.getElementById('imageInput');
+        const fileName = document.getElementById('fileName');
+        const previewImg = document.getElementById('previewImg');
+        const btnPublish = document.getElementById('btnPublish');
+        const statusBar = document.getElementById('statusBar');
+        const form = document.getElementById('publishForm');
+
+        // Drag and drop
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('dragover');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            if (e.dataTransfer.files.length) {
+                imageInput.files = e.dataTransfer.files;
+                handleFileSelect(e.dataTransfer.files[0]);
+            }
+        });
+
+        imageInput.addEventListener('change', (e) => {
+            if (e.target.files.length) {
+                handleFileSelect(e.target.files[0]);
+            }
+        });
+
+        function handleFileSelect(file) {
+            fileName.textContent = file.name;
+            fileName.style.display = 'block';
+            dropZone.classList.add('has-file');
+            btnPublish.disabled = false;
+
+            // Show preview
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                previewImg.src = e.target.result;
+                previewImg.style.display = 'block';
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // Form submission
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const file = imageInput.files[0];
+            if (!file) return;
+
+            // Gather selected products
+            const products = [];
+            document.querySelectorAll('.product-option input:checked').forEach(cb => {
+                products.push(cb.value);
+            });
+
+            if (products.length === 0) {
+                showStatus('error', 'Please select at least one product type.');
+                return;
+            }
+
+            // Build form data
+            const formData = new FormData();
+            formData.append('image', file);
+            formData.append('product_types', products.join(','));
+            formData.append('title', document.getElementById('title').value);
+            formData.append('description', document.getElementById('description').value);
+            formData.append('tags', document.getElementById('tags').value);
+            formData.append('price', document.getElementById('price').value || '0');
+            formData.append('auto_publish', document.getElementById('autoPublish').checked);
+
+            btnPublish.disabled = true;
+            btnPublish.textContent = 'Publishing...';
+            showStatus('loading', 'Uploading image and creating products... This may take a moment.');
+
+            try {
+                const resp = await fetch('/publish', {
+                    method: 'POST',
+                    body: formData,
+                });
+
+                const data = await resp.json();
+
+                if (data.success) {
+                    let html = '<strong>Products created successfully!</strong><br><br>';
+                    data.results.forEach(r => {
+                        const icon = r.status === 'publishing' || r.status === 'created' ? '&#10003;' : '&#10007;';
+                        html += `<div class="result-item">${icon} <strong>${r.product_type}</strong>: ${r.status}`;
+                        if (r.product_id) html += ` (ID: ${r.product_id})`;
+                        if (r.message) html += ` — ${r.message}`;
+                        html += '</div>';
+                    });
+                    showStatus('success', html);
+                } else {
+                    showStatus('error', data.error || 'Unknown error occurred.');
+                }
+            } catch (err) {
+                showStatus('error', `Request failed: ${err.message}`);
+            } finally {
+                btnPublish.disabled = false;
+                btnPublish.textContent = 'Upload & Publish';
+            }
+        });
+
+        function showStatus(type, message) {
+            statusBar.className = 'status-bar ' + type;
+            statusBar.innerHTML = message;
+        }
+    </script>
+</body>
+</html>
