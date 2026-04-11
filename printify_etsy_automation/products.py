@@ -89,12 +89,84 @@ def build_variants(
     return variants
 
 
+def extract_placeholder_size(
+    raw_variants: list[dict], position: str = "front"
+) -> tuple[int, int] | None:
+    """Extract (width, height) in pixels for a print area position.
+
+    Reads placeholder dimensions from the first variant that has the
+    requested position. Returns None if not found.
+    """
+    for v in raw_variants:
+        for ph in v.get("placeholders", []):
+            if ph.get("position") == position:
+                return ph["width"], ph["height"]
+    return None
+
+
+def compute_scale(
+    image_width: int,
+    image_height: int,
+    placeholder_width: int,
+    placeholder_height: int,
+    fit: str = "contain",
+) -> float:
+    """Compute the Printify scale value for image placement.
+
+    Printify's `scale` = image_display_width / placeholder_width.
+    With scale=1, the image fills the placeholder width exactly.
+
+    Args:
+        image_width: Uploaded image width in pixels.
+        image_height: Uploaded image height in pixels.
+        placeholder_width: Print area width in pixels.
+        placeholder_height: Print area height in pixels.
+        fit: Sizing strategy:
+            - "contain": Fit entire image inside the area (no crop).
+            - "cover": Fill entire area (may crop one axis).
+            - "fill_width": Match placeholder width exactly (default Printify behavior).
+
+    Returns:
+        Scale value for Printify's image placement.
+    """
+    # Aspect ratios
+    img_ratio = image_width / image_height
+    area_ratio = placeholder_width / placeholder_height
+
+    if fit == "contain":
+        if img_ratio > area_ratio:
+            # Image is wider than area → fit to width
+            return 1.0
+        else:
+            # Image is taller than area → fit to height
+            return (placeholder_height / placeholder_width) * img_ratio
+    elif fit == "cover":
+        if img_ratio > area_ratio:
+            # Image is wider → match height, crop sides
+            return (placeholder_height / placeholder_width) * img_ratio
+        else:
+            # Image is taller → match width, crop top/bottom
+            return 1.0
+    else:  # fill_width
+        return 1.0
+
+
 def build_print_areas(
     image_id: str,
     print_area_key: str = "front",
     variant_ids: list[int] | None = None,
+    scale: float = 1.0,
+    x: float = 0.5,
+    y: float = 0.5,
+    angle: float = 0,
 ) -> list[dict]:
-    """Build the print_areas payload for a product creation request."""
+    """Build the print_areas payload for a product creation request.
+
+    Positioning uses a normalized 0.0-1.0 coordinate system:
+        x, y: Center point of the image (0.5, 0.5 = centered).
+        scale: image_display_width / placeholder_width (1.0 = fill width).
+        angle: Rotation in degrees.
+    """
     area = {
         "variant_ids": variant_ids or [],
         "placeholders": [
@@ -103,10 +175,10 @@ def build_print_areas(
                 "images": [
                     {
                         "id": image_id,
-                        "x": 0.5,
-                        "y": 0.5,
-                        "scale": 1,
-                        "angle": 0,
+                        "x": x,
+                        "y": y,
+                        "scale": scale,
+                        "angle": angle,
                     }
                 ],
             }

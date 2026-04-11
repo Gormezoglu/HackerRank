@@ -1,7 +1,32 @@
 """High-level publish workflow: image → product → Etsy."""
 
+import io
+
 from .printify_client import PrintifyClient
-from .products import PRODUCTS, build_print_areas, build_variants
+from .products import (
+    PRODUCTS,
+    build_print_areas,
+    build_variants,
+    compute_scale,
+    extract_placeholder_size,
+)
+
+
+def _get_image_dimensions(
+    image_path: str | None, image_bytes: bytes | None
+) -> tuple[int, int] | None:
+    """Try to read image width/height. Returns None if Pillow is unavailable."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    if image_path:
+        with Image.open(image_path) as img:
+            return img.size
+    elif image_bytes:
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            return img.size
+    return None
 
 
 def publish_design(
@@ -60,6 +85,14 @@ def publish_design(
     image_id = image_info["id"]
     print(f"  Image uploaded. ID: {image_id}")
 
+    # Try to read image dimensions for smart scaling
+    raw_bytes = None
+    if image_bytes:
+        raw_bytes = image_bytes[0]
+    image_dims = _get_image_dimensions(image_path, raw_bytes)
+    if image_dims:
+        print(f"  Image dimensions: {image_dims[0]}x{image_dims[1]}px")
+
     results = []
 
     for pt in product_types:
@@ -88,12 +121,31 @@ def publish_design(
         variants = build_variants(raw_variants, product_price)
         variant_ids = [v["id"] for v in raw_variants]
 
-        # Step 3: Build print areas
+        # Step 3: Compute smart scale based on image vs print area dimensions
+        scale = 1.0
+        ph_size = extract_placeholder_size(
+            raw_variants, blueprint.print_area_key
+        )
+        if ph_size and image_dims:
+            img_w, img_h = image_dims
+            ph_w, ph_h = ph_size
+            scale = compute_scale(img_w, img_h, ph_w, ph_h, fit="contain")
+            print(
+                f"  Print area: {ph_w}x{ph_h}px | "
+                f"Image: {img_w}x{img_h}px | Scale: {scale:.3f}"
+            )
+        elif ph_size:
+            print(
+                f"  Print area: {ph_size[0]}x{ph_size[1]}px | "
+                f"Scale: 1.0 (install Pillow for smart scaling)"
+            )
+
+        # Step 4: Build print areas
         print_areas = build_print_areas(
-            image_id, blueprint.print_area_key, variant_ids
+            image_id, blueprint.print_area_key, variant_ids, scale=scale
         )
 
-        # Step 4: Create the product
+        # Step 5: Create the product
         product = client.create_product(
             blueprint_id=blueprint.blueprint_id,
             print_provider_id=blueprint.print_provider_id,
@@ -114,7 +166,7 @@ def publish_design(
             "status": "created",
         }
 
-        # Step 5: Publish to Etsy
+        # Step 6: Publish to Etsy
         if auto_publish:
             print(f"  Publishing to Etsy...")
             client.publish_product(product_id)
