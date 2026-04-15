@@ -219,20 +219,29 @@ def _parse_json_blob(text: str) -> dict:
 
 # ── Heuristic fallback ───────────────────────────────────────────────
 
-# Category tag per product type. The SEO metadata is generated once and
-# reused across every product in a multi-product publish, so we add a
-# category tag per selected product rather than naming a single product.
-_PRODUCT_CATEGORY_TAGS: dict[str, str] = {
-    "tshirt": "apparel",
-    "hoodie": "apparel",
-    "sweatshirt": "apparel",
-    "phone_case": "phone accessory",
-    "mug": "drinkware",
-    "tote": "tote bag",
-    "poster": "wall art",
-    "canvas": "wall art",
-    "sticker": "sticker",
+# Multiple category tags per product type. The SEO metadata is generated
+# once and reused across every product in a multi-product publish, so we
+# add category tags per selected product rather than naming a single
+# product in the title.
+_PRODUCT_CATEGORY_TAGS: dict[str, list[str]] = {
+    "tshirt":     ["graphic tee", "cotton shirt", "unisex shirt"],
+    "hoodie":     ["graphic hoodie", "pullover hoodie", "cozy hoodie"],
+    "sweatshirt": ["graphic sweatshirt", "crewneck", "cozy sweater"],
+    "phone_case": ["phone cover", "iphone case", "phone accessory"],
+    "mug":        ["coffee mug", "ceramic mug", "drinkware gift"],
+    "tote":       ["reusable tote", "eco bag", "shopping bag"],
+    "poster":     ["wall art print", "home decor", "art print"],
+    "canvas":     ["canvas print", "wall art", "gallery wall"],
+    "sticker":    ["vinyl sticker", "laptop sticker", "kiss cut sticker"],
 }
+
+# Broad-reach tags that pair well with most custom designs on Etsy.
+_UNIVERSAL_TAGS: list[str] = [
+    "custom design",
+    "unique gift",
+    "gift idea",
+    "handmade",
+]
 
 
 def _generate_heuristic(
@@ -242,39 +251,48 @@ def _generate_heuristic(
     # Split on non-alphanumeric, drop empties
     words = [w for w in re.split(r"[^a-zA-Z0-9]+", stem) if w]
     base_phrase = " ".join(words).strip().title() or "Custom Design"
+    hint_words = [w for w in re.split(r"[^a-zA-Z0-9]+", hint) if w]
 
     if hint:
-        base_phrase = f"{hint.strip().title()}"
+        base_phrase = hint.strip().title()
+        # Prefer hint tokens as the primary keyword source; they are
+        # usually more descriptive than a filename.
+        words = hint_words
 
-    # Product-neutral title: the same SEO string is reused across every
-    # product in a multi-product publish, so naming a specific product
-    # (e.g. "Custom Tshirt Print") would mislead the other listings.
-    title = f"{base_phrase} — Custom Print Design"
+    # Keyword tags from filename/hint (single words only, length >= 3 to
+    # avoid noise). Kept lowercase, deduped downstream.
+    keyword_tags = [w.lower() for w in words if len(w) >= 3]
 
-    category_tags = _dedupe(
-        [
-            _PRODUCT_CATEGORY_TAGS[pt]
-            for pt in product_types
-            if pt in _PRODUCT_CATEGORY_TAGS
-        ]
-    )
+    # Per-product category tags, all selected products contribute.
+    category_tags: list[str] = []
+    for pt in product_types:
+        category_tags.extend(_PRODUCT_CATEGORY_TAGS.get(pt, []))
+    category_tags = _dedupe(category_tags)
 
     tags = _dedupe(
-        [w.lower() for w in words if len(w) >= 2]
-        + [
-            "custom design",
-            "gift idea",
-            "unique print",
-            "handmade",
-            *category_tags,
-            "printed",
-        ]
+        keyword_tags
+        + _UNIVERSAL_TAGS
+        + category_tags
     )[:ETSY_MAX_TAGS]
 
+    # Keyword-rich, product-neutral Etsy-style title. The same title is
+    # reused across every selected product in a multi-product publish,
+    # so naming a specific product (e.g. "... Tshirt Print") would
+    # mislead the other listings.
+    title = f"{base_phrase} Design — Custom Print, Unique Gift Idea"
+
+    # Richer multi-sentence description. The first sentence repeats the
+    # primary keyword for Etsy search weighting; the rest covers quality,
+    # gifting, and a soft CTA. Stays well under the 1000-char limit.
+    theme = base_phrase.lower() if base_phrase != "Custom Design" else "custom art"
     description = (
-        f"{base_phrase}: a unique custom design, printed on demand with care. "
-        f"Perfect as a gift or a treat for yourself. Ships fast with premium "
-        f"print quality. Order yours today!"
+        f"{base_phrase}: a one-of-a-kind {theme} design, printed on demand with care. "
+        f"Crafted for anyone who loves thoughtful, personalized pieces — a standout "
+        f"addition to your collection or a meaningful gift for a friend, partner, or "
+        f"family member. Printed on premium materials with vivid, long-lasting colors "
+        f"and shipped fast, fulfilled by trusted print partners. Ideal for birthdays, "
+        f"holidays, housewarmings, or just because. Order yours today and bring a "
+        f"little more character into everyday life."
     )
 
     return SEOMetadata(
