@@ -219,6 +219,22 @@ def _parse_json_blob(text: str) -> dict:
 
 # ── Heuristic fallback ───────────────────────────────────────────────
 
+# Category tag per product type. The SEO metadata is generated once and
+# reused across every product in a multi-product publish, so we add a
+# category tag per selected product rather than naming a single product.
+_PRODUCT_CATEGORY_TAGS: dict[str, str] = {
+    "tshirt": "apparel",
+    "hoodie": "apparel",
+    "sweatshirt": "apparel",
+    "phone_case": "phone accessory",
+    "mug": "drinkware",
+    "tote": "tote bag",
+    "poster": "wall art",
+    "canvas": "wall art",
+    "sticker": "sticker",
+}
+
+
 def _generate_heuristic(
     image_path: Optional[str], hint: str, product_types: list[str]
 ) -> SEOMetadata:
@@ -230,9 +246,19 @@ def _generate_heuristic(
     if hint:
         base_phrase = f"{hint.strip().title()}"
 
-    product_label = product_types[0].replace("_", " ").title() if product_types else "Gift"
+    # Product-neutral title: the same SEO string is reused across every
+    # product in a multi-product publish, so naming a specific product
+    # (e.g. "Custom Tshirt Print") would mislead the other listings.
+    title = f"{base_phrase} — Custom Print Design"
 
-    title = f"{base_phrase} — Custom {product_label} Print"
+    category_tags = _dedupe(
+        [
+            _PRODUCT_CATEGORY_TAGS[pt]
+            for pt in product_types
+            if pt in _PRODUCT_CATEGORY_TAGS
+        ]
+    )
+
     tags = _dedupe(
         [w.lower() for w in words if len(w) >= 2]
         + [
@@ -240,7 +266,7 @@ def _generate_heuristic(
             "gift idea",
             "unique print",
             "handmade",
-            "wall art" if "poster" in product_types or "canvas" in product_types else "apparel",
+            *category_tags,
             "printed",
         ]
     )[:ETSY_MAX_TAGS]
