@@ -410,9 +410,28 @@
                 </div>
             </div>
 
+            <!-- SEO -->
+            <div class="card">
+                <h2>3. SEO (optional)</h2>
+                <div class="toggle-row">
+                    <span class="toggle-label">Auto-generate title, tags &amp; description</span>
+                    <label class="toggle">
+                        <input type="checkbox" id="useSeo" name="use_seo">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+                <div class="form-group" id="seoHintGroup" style="margin-top: 16px;">
+                    <label for="seoHint">SEO hint (optional)</label>
+                    <input type="text" id="seoHint" name="seo_hint" placeholder="e.g. minimalist cat illustration">
+                    <small style="color: #777; display: block; margin-top: 6px;">
+                        Uses Claude Vision when <code>ANTHROPIC_API_KEY</code> is set; falls back to a filename-based heuristic otherwise. Only fills fields you leave blank below.
+                    </small>
+                </div>
+            </div>
+
             <!-- Details -->
             <div class="card">
-                <h2>3. Product Details</h2>
+                <h2>4. Product Details</h2>
                 <div class="form-group">
                     <label for="title">Title</label>
                     <input type="text" id="title" name="title" placeholder="e.g. Cool Cat Custom Design">
@@ -620,6 +639,8 @@
             formData.append('tags', document.getElementById('tags').value);
             formData.append('price', document.getElementById('price').value || '0');
             formData.append('auto_publish', document.getElementById('autoPublish').checked);
+            formData.append('use_seo', document.getElementById('useSeo').checked);
+            formData.append('seo_hint', document.getElementById('seoHint').value);
 
             btnPublish.disabled = true;
             btnPublish.textContent = 'Publishing...';
@@ -644,6 +665,15 @@
                             const w = r.resolution_warning;
                             const cls = w.quality === 'low' ? 'low' : 'acceptable';
                             html += `<span class="res-warning-badge ${cls}">${w.quality === 'low' ? '&#10007;' : '&#9888;'} ${w.coverage_pct}% resolution</span>`;
+                        }
+                        if (r.seo) {
+                            const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+                            html += `<div style="margin-top:8px; padding:8px 10px; background:#222; border-radius:6px; font-size:0.85rem; color:#bbb;">`;
+                            html += `<div style="color:#888; font-size:0.75rem; margin-bottom:4px;">SEO (${esc(r.seo.source)})</div>`;
+                            html += `<div><strong>Title:</strong> ${esc(r.seo.title)}</div>`;
+                            html += `<div><strong>Tags:</strong> ${(r.seo.tags || []).map(esc).join(', ')}</div>`;
+                            html += `<div style="margin-top:4px;"><strong>Description:</strong> ${esc(r.seo.description)}</div>`;
+                            html += `</div>`;
                         }
                         html += '</div>';
                     });

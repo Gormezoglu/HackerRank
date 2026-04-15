@@ -43,6 +43,8 @@ async def publish(
     tags: str = Form(""),
     price: float = Form(0),
     auto_publish: bool = Form(True),
+    use_seo: bool = Form(False),
+    seo_hint: str = Form(""),
 ):
     """Handle the publish form submission."""
     # Validate file type
@@ -72,6 +74,8 @@ async def publish(
             tags=tag_list,
             price_cents=price_cents,
             auto_publish=auto_publish,
+            use_seo=use_seo,
+            seo_hint=seo_hint,
         )
         return JSONResponse(content={"success": True, "results": results})
 
