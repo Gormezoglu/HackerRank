@@ -79,6 +79,24 @@ def cmd_publish(args):
     print()
 
 
+def cmd_batch(args):
+    from .batch import batch_publish
+
+    product_types = args.product or ["tshirt"]
+    batch_publish(
+        folder=args.folder,
+        product_types=product_types,
+        use_seo=not args.no_seo,
+        seo_hint=args.hint or "",
+        hints_file=args.hints_file,
+        recursive=args.recursive,
+        force=args.force,
+        auto_publish=args.publish,
+        rate_limit_sec=args.rate_limit,
+        dry_run=args.dry_run,
+    )
+
+
 def cmd_list_products(args):
     print("\nAvailable product types:")
     print("-" * 40)
@@ -168,6 +186,56 @@ def main():
         "(e.g. 'minimalist cat illustration')",
     )
     pub.set_defaults(func=cmd_publish)
+
+    # ── batch ─────────────────────────────────────────────────────
+    bat = subparsers.add_parser(
+        "batch",
+        help="Publish every image in a folder. Writes batch_manifest.json "
+        "for progress/resume. Supports --dry-run, --recursive, --publish.",
+    )
+    bat.add_argument("folder", help="Path to a folder of PNG/JPG/WEBP images")
+    bat.add_argument(
+        "--product", "-p",
+        action="append",
+        choices=list(PRODUCTS.keys()),
+        help="Product type (repeat for multiple). Default: tshirt",
+    )
+    bat.add_argument(
+        "--no-seo",
+        action="store_true",
+        help="Disable SEO generation (default: on in batch mode)",
+    )
+    bat.add_argument(
+        "--hint",
+        help="Global SEO hint, overridden per-file by hints.txt if present",
+    )
+    bat.add_argument(
+        "--hints-file",
+        help="Path to a custom hints file (default: <folder>/hints.txt)",
+    )
+    bat.add_argument("--recursive", "-r", action="store_true")
+    bat.add_argument(
+        "--force", "-f",
+        action="store_true",
+        help="Reprocess images already recorded in the manifest",
+    )
+    bat.add_argument(
+        "--publish",
+        action="store_true",
+        help="Auto-publish to Etsy. Default: create Printify drafts only.",
+    )
+    bat.add_argument(
+        "--rate-limit",
+        type=float,
+        default=1.0,
+        help="Seconds between images (default: 1.0) to avoid API throttling",
+    )
+    bat.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview SEO output only; skip all Printify API calls",
+    )
+    bat.set_defaults(func=cmd_batch)
 
     # ── list-products ─────────────────────────────────────────────
     lp = subparsers.add_parser("list-products", help="List available product types")
