@@ -62,23 +62,23 @@ PRODUCTS: dict[str, ProductBlueprint] = {
     ),
     "phone_case": ProductBlueprint(
         name="Tough Phone Cases",
-        blueprint_id=233,
-        print_provider_id=80,  # Case Station
+        blueprint_id=269,
+        print_provider_id=1,  # SPOKE Custom Products
         description="Durable phone case featuring a custom design.",
         print_area_key="front",
     ),
     "mug": ProductBlueprint(
-        name="White Glossy Mug (11oz)",
+        name="Mug 11oz",
         blueprint_id=68,
         print_provider_id=16,  # DrinkStuff
         description="Classic white ceramic mug with a custom design.",
         print_area_key="front",
     ),
     "tote": ProductBlueprint(
-        name="Eco Tote Bag",
-        blueprint_id=382,
-        print_provider_id=29,
-        description="Reusable eco-friendly tote bag with a custom design.",
+        name="Organic Canvas Tote Bag",
+        blueprint_id=609,
+        print_provider_id=74,  # Ink Blot
+        description="Reusable organic canvas tote bag with a custom design.",
         print_area_key="front",
     ),
     "poster": ProductBlueprint(
@@ -89,16 +89,16 @@ PRODUCTS: dict[str, ProductBlueprint] = {
         print_area_key="front",
     ),
     "canvas": ProductBlueprint(
-        name="Matte Canvas, Stretched, 0.75\"",
-        blueprint_id=36,
-        print_provider_id=2,
+        name="Matte Canvas, Stretched, 0.75\" (Multi-Size)",
+        blueprint_id=937,
+        print_provider_id=99,  # Printify Choice
         description="Gallery-wrapped canvas print, ready to hang.",
         print_area_key="front",
     ),
     "sticker": ProductBlueprint(
         name="Kiss-Cut Stickers",
-        blueprint_id=1253,
-        print_provider_id=105,
+        blueprint_id=400,
+        print_provider_id=99,  # Printify Choice
         description="Durable vinyl kiss-cut sticker with a custom design.",
         print_area_key="front",
     ),
