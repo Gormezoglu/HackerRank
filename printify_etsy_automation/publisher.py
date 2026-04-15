@@ -11,6 +11,7 @@ from .products import (
     compute_scale,
     extract_placeholder_size,
 )
+from .seo import generate_seo
 
 
 def _get_image_dimensions(
@@ -41,6 +42,8 @@ def publish_design(
     api_token: str = "",
     shop_id: str = "",
     auto_publish: bool = True,
+    use_seo: bool = False,
+    seo_hint: str = "",
 ) -> list[dict]:
     """Publish a design to one or more product types on Etsy via Printify.
 
@@ -93,6 +96,24 @@ def publish_design(
     image_dims = _get_image_dimensions(image_path, raw_bytes)
     if image_dims:
         print(f"  Image dimensions: {image_dims[0]}x{image_dims[1]}px")
+
+    # Optional: auto-generate SEO metadata from the image
+    seo_meta = None
+    if use_seo and (not title or not description or not tags):
+        print("  Generating SEO metadata...")
+        seo_meta = generate_seo(
+            image_path=image_path,
+            image_bytes=raw_bytes,
+            hint=seo_hint,
+            product_types=product_types,
+        )
+        print(f"  SEO source: {seo_meta.source}")
+        if not title:
+            title = seo_meta.title
+        if not description:
+            description = seo_meta.description
+        if not tags:
+            tags = seo_meta.tags
 
     results = []
 
@@ -186,6 +207,9 @@ def publish_design(
                 "recommended_width": resolution_warning["recommended_width"],
                 "recommended_height": resolution_warning["recommended_height"],
             }
+
+        if seo_meta:
+            result["seo"] = seo_meta.as_dict()
 
         # Step 7: Publish to Etsy
         if auto_publish:

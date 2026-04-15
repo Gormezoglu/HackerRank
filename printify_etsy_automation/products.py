@@ -32,6 +32,11 @@ class ProductBlueprint:
 
 
 # ── Pre-configured product types ─────────────────────────────────────
+# NOTE: blueprint_id and print_provider_id reflect typical Printify catalog
+# entries at time of writing. Printify updates its catalog regularly, so verify
+# against the live catalog before relying on these in production:
+#     python -m printify_etsy_automation.cli list-blueprints --search hoodie
+#     python -m printify_etsy_automation.cli list-providers --blueprint-id 77
 
 PRODUCTS: dict[str, ProductBlueprint] = {
     "tshirt": ProductBlueprint(
@@ -39,6 +44,20 @@ PRODUCTS: dict[str, ProductBlueprint] = {
         blueprint_id=6,
         print_provider_id=99,  # Monster Digital
         description="Soft, comfortable unisex tee with a custom design.",
+        print_area_key="front",
+    ),
+    "hoodie": ProductBlueprint(
+        name="Unisex Heavy Blend Hoodie (Gildan 18500)",
+        blueprint_id=77,
+        print_provider_id=29,  # Monster Digital
+        description="Cozy unisex pullover hoodie with a custom print.",
+        print_area_key="front",
+    ),
+    "sweatshirt": ProductBlueprint(
+        name="Unisex Heavy Blend Crewneck Sweatshirt (Gildan 18000)",
+        blueprint_id=49,
+        print_provider_id=29,
+        description="Classic crewneck sweatshirt with a custom print.",
         print_area_key="front",
     ),
     "phone_case": ProductBlueprint(
@@ -53,6 +72,34 @@ PRODUCTS: dict[str, ProductBlueprint] = {
         blueprint_id=68,
         print_provider_id=16,  # DrinkStuff
         description="Classic white ceramic mug with a custom design.",
+        print_area_key="front",
+    ),
+    "tote": ProductBlueprint(
+        name="Eco Tote Bag",
+        blueprint_id=382,
+        print_provider_id=29,
+        description="Reusable eco-friendly tote bag with a custom design.",
+        print_area_key="front",
+    ),
+    "poster": ProductBlueprint(
+        name="Matte Vertical Posters",
+        blueprint_id=282,
+        print_provider_id=2,  # Sensaria
+        description="High-quality matte poster, perfect for wall art.",
+        print_area_key="front",
+    ),
+    "canvas": ProductBlueprint(
+        name="Matte Canvas, Stretched, 0.75\"",
+        blueprint_id=36,
+        print_provider_id=2,
+        description="Gallery-wrapped canvas print, ready to hang.",
+        print_area_key="front",
+    ),
+    "sticker": ProductBlueprint(
+        name="Kiss-Cut Stickers",
+        blueprint_id=1253,
+        print_provider_id=105,
+        description="Durable vinyl kiss-cut sticker with a custom design.",
         print_area_key="front",
     ),
 }

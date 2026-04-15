@@ -58,6 +58,8 @@ def cmd_publish(args):
         tags=tags,
         price_cents=price_cents,
         auto_publish=not args.no_publish,
+        use_seo=args.seo,
+        seo_hint=args.seo_hint or "",
     )
 
     print(f"\n{'='*50}")
@@ -153,6 +155,17 @@ def main():
         "--no-publish",
         action="store_true",
         help="Create product but don't publish to Etsy yet",
+    )
+    pub.add_argument(
+        "--seo",
+        action="store_true",
+        help="Auto-generate title/tags/description via Claude Vision "
+        "(requires ANTHROPIC_API_KEY, falls back to heuristic)",
+    )
+    pub.add_argument(
+        "--seo-hint",
+        help="Optional hint to guide SEO generation "
+        "(e.g. 'minimalist cat illustration')",
     )
     pub.set_defaults(func=cmd_publish)
 

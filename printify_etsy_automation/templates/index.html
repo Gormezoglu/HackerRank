@@ -352,6 +352,20 @@
                         </label>
                     </div>
                     <div class="product-option">
+                        <input type="checkbox" name="product_hoodie" id="pt_hoodie" value="hoodie">
+                        <label for="pt_hoodie">
+                            <span class="product-icon">&#x1F9E5;</span>
+                            <span class="product-name">Hoodie</span>
+                        </label>
+                    </div>
+                    <div class="product-option">
+                        <input type="checkbox" name="product_sweatshirt" id="pt_sweatshirt" value="sweatshirt">
+                        <label for="pt_sweatshirt">
+                            <span class="product-icon">&#x1F457;</span>
+                            <span class="product-name">Sweatshirt</span>
+                        </label>
+                    </div>
+                    <div class="product-option">
                         <input type="checkbox" name="product_phone_case" id="pt_phone_case" value="phone_case">
                         <label for="pt_phone_case">
                             <span class="product-icon">&#x1F4F1;</span>
@@ -363,6 +377,34 @@
                         <label for="pt_mug">
                             <span class="product-icon">&#x2615;</span>
                             <span class="product-name">Mug</span>
+                        </label>
+                    </div>
+                    <div class="product-option">
+                        <input type="checkbox" name="product_tote" id="pt_tote" value="tote">
+                        <label for="pt_tote">
+                            <span class="product-icon">&#x1F45C;</span>
+                            <span class="product-name">Tote Bag</span>
+                        </label>
+                    </div>
+                    <div class="product-option">
+                        <input type="checkbox" name="product_poster" id="pt_poster" value="poster">
+                        <label for="pt_poster">
+                            <span class="product-icon">&#x1F5BC;</span>
+                            <span class="product-name">Poster</span>
+                        </label>
+                    </div>
+                    <div class="product-option">
+                        <input type="checkbox" name="product_canvas" id="pt_canvas" value="canvas">
+                        <label for="pt_canvas">
+                            <span class="product-icon">&#x1F3A8;</span>
+                            <span class="product-name">Canvas</span>
+                        </label>
+                    </div>
+                    <div class="product-option">
+                        <input type="checkbox" name="product_sticker" id="pt_sticker" value="sticker">
+                        <label for="pt_sticker">
+                            <span class="product-icon">&#x1F3F7;</span>
+                            <span class="product-name">Sticker</span>
                         </label>
                     </div>
                 </div>
@@ -419,8 +461,14 @@
         // Recommended print area sizes per product (width x height in px)
         const printAreaSizes = {
             tshirt:     { w: 3153, h: 3995, label: 'T-Shirt' },
+            hoodie:     { w: 3153, h: 3995, label: 'Hoodie' },
+            sweatshirt: { w: 3153, h: 3995, label: 'Sweatshirt' },
             phone_case: { w: 1300, h: 2000, label: 'Phone Case' },
             mug:        { w: 3543, h: 1535, label: 'Mug' },
+            tote:       { w: 3150, h: 3150, label: 'Tote Bag' },
+            poster:     { w: 4200, h: 6300, label: 'Poster' },
+            canvas:     { w: 4800, h: 6000, label: 'Canvas' },
+            sticker:    { w: 1500, h: 1500, label: 'Sticker' },
         };
 
         let uploadedImageWidth = 0;
