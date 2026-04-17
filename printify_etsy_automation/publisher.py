@@ -11,7 +11,31 @@ from .products import (
     compute_scale,
     extract_placeholder_size,
 )
-from .seo import generate_seo
+from .seo import generate_seo, ETSY_MAX_TAGS
+
+
+def _merge_tags(
+    *sources: list[str] | None,
+    limit: int = ETSY_MAX_TAGS,
+) -> list[str]:
+    """Merge multiple tag lists, dedup case-insensitively, cap at *limit*.
+
+    Earlier sources win — SEO/user tags take priority, then product defaults
+    fill the remaining slots. The result always has up to *limit* tags.
+    """
+    seen: set[str] = set()
+    merged: list[str] = []
+    for source in sources:
+        if not source:
+            continue
+        for tag in source:
+            key = tag.strip().lower()
+            if key and key not in seen:
+                seen.add(key)
+                merged.append(tag.strip())
+                if len(merged) >= limit:
+                    return merged
+    return merged
 
 
 def _get_image_dimensions(
@@ -120,8 +144,18 @@ def publish_design(
     for pt in product_types:
         blueprint = PRODUCTS[pt]
         product_title = title or f"{blueprint.name} - Custom Design"
-        product_desc = description or blueprint.description
         product_price = price_cents or blueprint.default_price
+
+        # Build a rich description: user/SEO text on top, then product details
+        base_desc = description or blueprint.description
+        if blueprint.rich_details_html:
+            product_desc = f"<p>{base_desc}</p>\n{blueprint.rich_details_html}"
+        else:
+            product_desc = base_desc
+
+        # Merge SEO/user tags with product defaults to always fill 13 slots.
+        # Priority: user/SEO tags first, then product-specific defaults.
+        product_tags = _merge_tags(tags, blueprint.default_tags)
 
         print(f"\n  Creating product: {blueprint.name}")
 
@@ -140,7 +174,10 @@ def publish_design(
             )
             continue
 
-        variants = build_variants(raw_variants, product_price)
+        variants = build_variants(
+            raw_variants, product_price,
+            default_keyword=blueprint.default_variant_keyword,
+        )
         variant_ids = [v["id"] for v in raw_variants]
 
         # Step 3: Compute smart scale based on image vs print area dimensions
@@ -186,7 +223,7 @@ def publish_design(
             print_areas=print_areas,
             title=product_title,
             description=product_desc,
-            tags=tags,
+            tags=product_tags,
         )
 
         product_id = product["id"]
