@@ -178,12 +178,13 @@ PRODUCTS: dict[str, ProductBlueprint] = {
         print_provider_id=1,  # SPOKE Custom Products
         description="Durable phone case featuring a custom design.",
         print_area_key="front",
+        default_variant_keyword="iPhone 17 Pro Max",
         default_tags=[
-            "phone case", "custom phone case", "iphone case",
-            "samsung case", "tough case", "phone accessory",
-            "protective case", "gift idea", "unique phone case",
-            "cute phone case", "custom design", "unique gift",
-            "tech accessory",
+            "phone case gift", "custom phone case", "iphone case",
+            "samsung phone case", "tough phone case", "cute phone case",
+            "protective case", "birthday gift", "unique phone case",
+            "aesthetic case", "minimalist case", "gift for her",
+            "gift for him",
         ],
         rich_details_html=(
             "<h3>Product Details</h3>"

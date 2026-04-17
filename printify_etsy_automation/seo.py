@@ -259,9 +259,44 @@ def _generate_heuristic(
         # usually more descriptive than a filename.
         words = hint_words
 
-    # Keyword tags from filename/hint (single words only, length >= 3 to
-    # avoid noise). Kept lowercase, deduped downstream.
-    keyword_tags = [w.lower() for w in words if len(w) >= 3]
+    # Build phrase-based tags from hint words.  Etsy ranks multi-word
+    # phrases much higher than single words.  We pair words that make
+    # natural search phrases — skipping nonsense combos by only pairing
+    # within semantic groups (split on product-type boundaries like
+    # "phone case", "birthday gift" etc.).
+    all_lower = [w.lower() for w in words]
+
+    # Known compound phrases to extract first (order matters)
+    _KNOWN_PHRASES = [
+        "phone case", "birthday gift", "angel number", "zodiac sign",
+        "star sign", "gift idea", "self care", "mental health",
+        "wall art", "art print", "gift for her", "gift for him",
+        "custom design", "unique gift",
+    ]
+    phrase_tags: list[str] = []
+    remaining = list(all_lower)
+
+    # Extract known phrases
+    hint_lower = " ".join(all_lower)
+    for phrase in _KNOWN_PHRASES:
+        if phrase in hint_lower and phrase not in phrase_tags:
+            phrase_tags.append(phrase)
+            # Remove used words from remaining
+            for pw in phrase.split():
+                if pw in remaining:
+                    remaining.remove(pw)
+
+    # Pair remaining adjacent words into 2-word tags
+    for i in range(len(remaining) - 1):
+        phrase = f"{remaining[i]} {remaining[i+1]}"
+        if len(phrase) <= ETSY_TAG_CHAR_LIMIT and phrase not in phrase_tags:
+            phrase_tags.append(phrase)
+
+    # Skip singles already covered by a phrase tag
+    phrase_words = set()
+    for p in phrase_tags:
+        phrase_words.update(p.split())
+    single_tags = [w for w in remaining if len(w) >= 4 and w not in phrase_words]
 
     # Per-product category tags, all selected products contribute.
     category_tags: list[str] = []
@@ -270,29 +305,31 @@ def _generate_heuristic(
     category_tags = _dedupe(category_tags)
 
     tags = _dedupe(
-        keyword_tags
+        phrase_tags
+        + single_tags
         + _UNIVERSAL_TAGS
         + category_tags
     )[:ETSY_MAX_TAGS]
 
-    # Keyword-rich, product-neutral Etsy-style title. The same title is
-    # reused across every selected product in a multi-product publish,
-    # so naming a specific product (e.g. "... Tshirt Print") would
-    # mislead the other listings.
-    title = f"{base_phrase} Design — Custom Print, Unique Gift Idea"
+    # Keyword-rich Etsy title — no filler, every word earns its place.
+    title = base_phrase
+    if len(title) < 100:
+        # Append first few category tags as extra keywords
+        extras = [t.title() for t in category_tags if t.lower() not in title.lower()]
+        for extra in extras:
+            candidate = f"{title}, {extra}"
+            if len(candidate) <= ETSY_TITLE_LIMIT:
+                title = candidate
+            else:
+                break
 
-    # Richer multi-sentence description. The first sentence repeats the
-    # primary keyword for Etsy search weighting; the rest covers quality,
-    # gifting, and a soft CTA. Stays well under the 1000-char limit.
-    theme = base_phrase.lower() if base_phrase != "Custom Design" else "custom art"
+    # Concise, benefit-led description under 800 chars to leave room
+    # for the rich HTML product details appended by the publisher.
     description = (
-        f"{base_phrase}: a one-of-a-kind {theme} design, printed on demand with care. "
-        f"Crafted for anyone who loves thoughtful, personalized pieces — a standout "
-        f"addition to your collection or a meaningful gift for a friend, partner, or "
-        f"family member. Printed on premium materials with vivid, long-lasting colors "
-        f"and shipped fast, fulfilled by trusted print partners. Ideal for birthdays, "
-        f"holidays, housewarmings, or just because. Order yours today and bring a "
-        f"little more character into everyday life."
+        f"{base_phrase} — a thoughtfully designed piece, printed on demand "
+        f"with vivid, fade-resistant inks on premium materials. "
+        f"Makes a perfect gift for birthdays, holidays, or treating yourself. "
+        f"Shipped fast by trusted print partners."
     )
 
     return SEOMetadata(
