@@ -469,9 +469,26 @@
                 </div>
             </div>
 
+            <!-- Collection & A/B Testing -->
+            <div class="card">
+                <h2>5. Collection &amp; A/B Testing (optional)</h2>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="collection">Collection Name</label>
+                        <input type="text" id="collection" name="collection" placeholder="e.g. Motivational Quotes">
+                        <small style="color: #777; display: block; margin-top: 4px;">Groups products for analytics</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="abTitles">A/B Title Variants</label>
+                        <input type="number" id="abTitles" name="ab_titles" min="0" max="5" value="0" placeholder="0">
+                        <small style="color: #777; display: block; margin-top: 4px;">0 = off, 2-5 = create title variants</small>
+                    </div>
+                </div>
+            </div>
+
             <!-- Details -->
             <div class="card">
-                <h2>5. Product Details</h2>
+                <h2>6. Product Details</h2>
                 <div class="form-group">
                     <label for="title">Title</label>
                     <input type="text" id="title" name="title" placeholder="e.g. Cool Cat Custom Design">
@@ -686,6 +703,8 @@
             formData.append('size_upcharge', document.getElementById('sizeUpcharge').checked);
             formData.append('remove_bg', document.getElementById('removeBg').checked);
             formData.append('auto_crop', document.getElementById('autoCrop').checked);
+            formData.append('collection', document.getElementById('collection').value);
+            formData.append('ab_titles', document.getElementById('abTitles').value || '0');
 
             btnPublish.disabled = true;
             btnPublish.textContent = 'Publishing...';

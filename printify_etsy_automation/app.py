@@ -50,6 +50,8 @@ async def publish(
     size_upcharge: bool = Form(True),
     remove_bg: bool = Form(False),
     auto_crop: bool = Form(False),
+    collection: str = Form(""),
+    ab_titles: int = Form(0),
 ):
     """Handle the publish form submission."""
     # Validate file type
@@ -88,6 +90,8 @@ async def publish(
             size_upcharges=None if size_upcharge else {},
             remove_bg=remove_bg,
             auto_crop=auto_crop,
+            collection=collection,
+            ab_titles=ab_titles,
         )
         return JSONResponse(content={"success": True, "results": results})
 
@@ -125,6 +129,15 @@ async def api_update_product(product_id: str, request: Request):
     client = PrintifyClient()
     body = await request.json()
     return client.update_product(product_id, **body)
+
+
+@app.get("/api/analytics")
+async def api_analytics(days: int = 30):
+    """Revenue analytics with breakdowns."""
+    from .analytics import compute_analytics
+    from .printify_client import PrintifyClient
+    client = PrintifyClient()
+    return compute_analytics(client, days=days)
 
 
 @app.get("/api/health")

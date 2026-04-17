@@ -78,6 +78,7 @@ def batch_publish(
     auto_publish: bool = False,
     rate_limit_sec: float = 1.0,
     dry_run: bool = False,
+    collection: str = "",
 ) -> dict:
     """Publish every image in a folder.
 
@@ -168,6 +169,7 @@ def batch_publish(
                     use_seo=use_seo,
                     seo_hint=hint,
                     auto_publish=auto_publish,
+                    collection=collection,
                 )
 
             product_ids = [

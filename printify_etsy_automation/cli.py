@@ -71,6 +71,8 @@ def cmd_publish(args):
         size_upcharges={} if args.no_upcharge else None,
         remove_bg=args.remove_bg,
         auto_crop=args.auto_crop,
+        collection=args.collection or "",
+        ab_titles=args.ab_titles or 0,
     )
 
     print(f"\n{'='*50}")
@@ -90,6 +92,16 @@ def cmd_publish(args):
     print()
 
 
+def cmd_analytics(args):
+    """Show revenue analytics with breakdowns."""
+    from .analytics import compute_analytics, print_analytics_report
+
+    client = PrintifyClient()
+    print(f"\n  Fetching data for the last {args.days} days...")
+    data = compute_analytics(client, days=args.days)
+    print_analytics_report(data)
+
+
 def cmd_batch(args):
     from .batch import batch_publish
 
@@ -105,6 +117,7 @@ def cmd_batch(args):
         auto_publish=args.publish,
         rate_limit_sec=args.rate_limit,
         dry_run=args.dry_run,
+        collection=args.collection or "",
     )
 
 
@@ -357,6 +370,18 @@ def main():
         help="Optional hint to guide SEO generation "
         "(e.g. 'minimalist cat illustration')",
     )
+    pub.add_argument(
+        "--collection",
+        help="Collection name to group this product under "
+        "(e.g. 'Motivational Quotes'). Stored as a tag for analytics.",
+    )
+    pub.add_argument(
+        "--ab-titles",
+        type=int,
+        default=0,
+        help="Create N title variants per product for A/B testing "
+        "(e.g. --ab-titles 3). Requires --seo. Default: 0 (off).",
+    )
     pub.set_defaults(func=cmd_publish)
 
     # ── batch ─────────────────────────────────────────────────────
@@ -407,7 +432,24 @@ def main():
         action="store_true",
         help="Preview SEO output only; skip all Printify API calls",
     )
+    bat.add_argument(
+        "--collection",
+        help="Collection name to tag all products in this batch",
+    )
     bat.set_defaults(func=cmd_batch)
+
+    # ── analytics ─────────────────────────────────────────────────
+    ana = subparsers.add_parser(
+        "analytics",
+        help="Revenue analytics: top sellers, by product type, by collection, A/B results",
+    )
+    ana.add_argument(
+        "--days", "-d",
+        type=int,
+        default=30,
+        help="Analyze orders from the last N days (default: 30)",
+    )
+    ana.set_defaults(func=cmd_analytics)
 
     # ── orders ────────────────────────────────────────────────────
     ords = subparsers.add_parser(
