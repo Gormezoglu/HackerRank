@@ -38,6 +38,8 @@ def cmd_publish(args):
     product_types = args.product or ["tshirt"]
     tags = [t.strip() for t in args.tags.split(",")] if args.tags else None
     price_cents = int(args.price * 100) if args.price else 0
+    colors = [c.strip() for c in args.colors.split(",")] if args.colors else None
+    sizes = [s.strip() for s in args.sizes.split(",")] if args.sizes else None
 
     print(f"\n{'='*50}")
     print(f"  Printify → Etsy Publisher")
@@ -48,6 +50,10 @@ def cmd_publish(args):
         print(f"  Title:    {args.title}")
     if price_cents:
         print(f"  Price:    ${args.price:.2f}")
+    if colors:
+        print(f"  Colors:   {', '.join(colors)}")
+    if sizes:
+        print(f"  Sizes:    {', '.join(sizes)}")
     print(f"{'='*50}\n")
 
     results = publish_design(
@@ -60,6 +66,11 @@ def cmd_publish(args):
         auto_publish=not args.no_publish,
         use_seo=args.seo,
         seo_hint=args.seo_hint or "",
+        colors=colors,
+        sizes=sizes,
+        size_upcharges={} if args.no_upcharge else None,
+        remove_bg=args.remove_bg,
+        auto_crop=args.auto_crop,
     )
 
     print(f"\n{'='*50}")
@@ -95,6 +106,142 @@ def cmd_batch(args):
         rate_limit_sec=args.rate_limit,
         dry_run=args.dry_run,
     )
+
+
+def cmd_bulk_edit(args):
+    """Update fields across multiple existing products."""
+    client = PrintifyClient()
+    product_ids = [pid.strip() for pid in args.product_ids.split(",")]
+
+    updates = {}
+    if args.title:
+        updates["title"] = args.title
+    if args.description:
+        updates["description"] = args.description
+    if args.tags:
+        updates["tags"] = [t.strip() for t in args.tags.split(",")][:13]
+    if args.price is not None:
+        # Update all variant prices — requires fetching current product first
+        pass  # handled below
+
+    if not updates and args.price is None:
+        print("No fields to update. Use --title, --description, --tags, or --price.")
+        return
+
+    print(f"\n{'='*50}")
+    print(f"  Bulk Edit — {len(product_ids)} products")
+    print(f"{'='*50}")
+    if updates:
+        print(f"  Fields: {', '.join(updates.keys())}")
+    if args.price is not None:
+        print(f"  New price: ${args.price:.2f}")
+    print()
+
+    for pid in product_ids:
+        try:
+            if args.price is not None:
+                # Fetch product to get variants, then update prices
+                product = client.get_product(pid)
+                variant_updates = []
+                price_cents = int(args.price * 100)
+                for v in product.get("variants", []):
+                    variant_updates.append({
+                        "id": v["id"],
+                        "price": price_cents,
+                    })
+                updates["variants"] = variant_updates
+
+            client.update_product(pid, **updates)
+            print(f"  Updated: {pid}")
+        except Exception as e:
+            print(f"  FAILED: {pid} — {e}")
+
+    print()
+
+
+def cmd_list_shop_products(args):
+    """List products currently in the Printify shop."""
+    client = PrintifyClient()
+    page = 1
+    total = 0
+    print(f"\n{'='*60}")
+    print(f"  Products in your Printify shop")
+    print(f"{'='*60}")
+
+    while True:
+        result = client.list_products(page=page)
+        products = result.get("data", [])
+        if not products:
+            break
+        for p in products:
+            total += 1
+            status = "published" if p.get("visible") else "draft"
+            print(f"  {p['id']}  [{status:9s}]  {p.get('title', 'Untitled')}")
+        if len(products) < 100:
+            break
+        page += 1
+
+    print(f"\n  Total: {total} products\n")
+
+
+def cmd_orders(args):
+    """Show recent orders from Printify."""
+    client = PrintifyClient()
+    page = 1
+    all_orders = []
+
+    while True:
+        result = client.get_orders(page=page, limit=25)
+        orders = result.get("data", [])
+        if not orders:
+            break
+        all_orders.extend(orders)
+        if len(all_orders) >= args.limit:
+            all_orders = all_orders[: args.limit]
+            break
+        if result.get("last_page", page) <= page:
+            break
+        page += 1
+
+    print(f"\n{'='*70}")
+    print(f"  Orders ({len(all_orders)} shown)")
+    print(f"{'='*70}")
+
+    if not all_orders:
+        print("  No orders found.\n")
+        return
+
+    total_revenue = 0
+    for order in all_orders:
+        oid = order.get("id", "?")
+        status = order.get("status", "unknown")
+        created = order.get("created_at", "")[:10]
+        line_items = order.get("line_items", [])
+        item_count = len(line_items)
+
+        # Sum line item costs
+        order_total = 0
+        for li in line_items:
+            cost = li.get("metadata", {}).get("price", 0)
+            qty = li.get("quantity", 1)
+            order_total += cost * qty
+        total_revenue += order_total
+
+        status_icon = {
+            "fulfilled": "+",
+            "on-hold": "~",
+            "pending": ".",
+            "canceled": "x",
+        }.get(status, "?")
+
+        print(
+            f"  [{status_icon}] {oid}  {created}  "
+            f"{status:12s}  {item_count} item(s)  "
+            f"${order_total / 100:.2f}"
+        )
+
+    print(f"\n  Revenue total: ${total_revenue / 100:.2f}")
+    print()
 
 
 def cmd_list_products(args):
@@ -170,6 +317,31 @@ def main():
         help="Price in dollars (e.g. 24.99). Default: $24.99",
     )
     pub.add_argument(
+        "--colors",
+        help="Comma-separated colors to enable (e.g. 'Black,White,Navy'). "
+        "Omit to enable all colors.",
+    )
+    pub.add_argument(
+        "--sizes",
+        help="Comma-separated sizes to enable (e.g. 'S,M,L,XL'). "
+        "Omit to enable all sizes.",
+    )
+    pub.add_argument(
+        "--no-upcharge",
+        action="store_true",
+        help="Disable automatic price upcharge for larger sizes (2XL+)",
+    )
+    pub.add_argument(
+        "--remove-bg",
+        action="store_true",
+        help="Remove image background before upload (requires rembg)",
+    )
+    pub.add_argument(
+        "--auto-crop",
+        action="store_true",
+        help="Auto-crop transparent/white borders before upload",
+    )
+    pub.add_argument(
         "--no-publish",
         action="store_true",
         help="Create product but don't publish to Etsy yet",
@@ -236,6 +408,41 @@ def main():
         help="Preview SEO output only; skip all Printify API calls",
     )
     bat.set_defaults(func=cmd_batch)
+
+    # ── orders ────────────────────────────────────────────────────
+    ords = subparsers.add_parser(
+        "orders",
+        help="Show recent orders and revenue from Printify",
+    )
+    ords.add_argument(
+        "--limit", "-n",
+        type=int,
+        default=50,
+        help="Max orders to show (default: 50)",
+    )
+    ords.set_defaults(func=cmd_orders)
+
+    # ── bulk-edit ─────────────────────────────────────────────────
+    be = subparsers.add_parser(
+        "bulk-edit",
+        help="Update title/description/tags/price across multiple products",
+    )
+    be.add_argument(
+        "product_ids",
+        help="Comma-separated Printify product IDs",
+    )
+    be.add_argument("--title", help="New title for all products")
+    be.add_argument("--description", help="New description")
+    be.add_argument("--tags", help="Comma-separated tags (max 13)")
+    be.add_argument("--price", type=float, help="New price in dollars")
+    be.set_defaults(func=cmd_bulk_edit)
+
+    # ── shop-products ────────────────────────────────────────────
+    sp = subparsers.add_parser(
+        "shop-products",
+        help="List all products in your Printify shop",
+    )
+    sp.set_defaults(func=cmd_list_shop_products)
 
     # ── list-products ─────────────────────────────────────────────
     lp = subparsers.add_parser("list-products", help="List available product types")

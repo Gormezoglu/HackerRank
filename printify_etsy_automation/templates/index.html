@@ -338,6 +338,22 @@
                     <img class="preview-img" id="previewImg" style="display:none" alt="Preview">
                 </div>
                 <div class="resolution-info" id="resolutionInfo"></div>
+                <div style="margin-top: 12px;">
+                    <div class="toggle-row">
+                        <span class="toggle-label">Remove background (requires rembg)</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="removeBg" name="remove_bg">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="toggle-row">
+                        <span class="toggle-label">Auto-crop borders</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="autoCrop" name="auto_crop">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
             </div>
 
             <!-- Product Types -->
@@ -429,9 +445,33 @@
                 </div>
             </div>
 
+            <!-- Variant Filtering -->
+            <div class="card">
+                <h2>4. Variant Filters (optional)</h2>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="colors">Colors (comma-separated)</label>
+                        <input type="text" id="colors" name="colors" placeholder="e.g. Black, White, Navy">
+                        <small style="color: #777; display: block; margin-top: 4px;">Leave blank for all colors</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="sizes">Sizes (comma-separated)</label>
+                        <input type="text" id="sizes" name="sizes" placeholder="e.g. S, M, L, XL">
+                        <small style="color: #777; display: block; margin-top: 4px;">Leave blank for all sizes</small>
+                    </div>
+                </div>
+                <div class="toggle-row">
+                    <span class="toggle-label">Auto-upcharge for 2XL+ sizes</span>
+                    <label class="toggle">
+                        <input type="checkbox" id="sizeUpcharge" name="size_upcharge" checked>
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+
             <!-- Details -->
             <div class="card">
-                <h2>4. Product Details</h2>
+                <h2>5. Product Details</h2>
                 <div class="form-group">
                     <label for="title">Title</label>
                     <input type="text" id="title" name="title" placeholder="e.g. Cool Cat Custom Design">
@@ -446,7 +486,7 @@
                         <input type="text" id="tags" name="tags" placeholder="custom, design, art">
                     </div>
                     <div class="form-group">
-                        <label for="price">Price ($)</label>
+                        <label for="price">Base Price ($)</label>
                         <input type="number" id="price" name="price" step="0.01" min="0" placeholder="{{ default_price }}" value="{{ default_price }}">
                     </div>
                 </div>
@@ -641,6 +681,11 @@
             formData.append('auto_publish', document.getElementById('autoPublish').checked);
             formData.append('use_seo', document.getElementById('useSeo').checked);
             formData.append('seo_hint', document.getElementById('seoHint').value);
+            formData.append('colors', document.getElementById('colors').value);
+            formData.append('sizes', document.getElementById('sizes').value);
+            formData.append('size_upcharge', document.getElementById('sizeUpcharge').checked);
+            formData.append('remove_bg', document.getElementById('removeBg').checked);
+            formData.append('auto_crop', document.getElementById('autoCrop').checked);
 
             btnPublish.disabled = true;
             btnPublish.textContent = 'Publishing...';
@@ -665,6 +710,13 @@
                             const w = r.resolution_warning;
                             const cls = w.quality === 'low' ? 'low' : 'acceptable';
                             html += `<span class="res-warning-badge ${cls}">${w.quality === 'low' ? '&#10007;' : '&#9888;'} ${w.coverage_pct}% resolution</span>`;
+                        }
+                        if (r.mockups && r.mockups.length > 0) {
+                            html += `<div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">`;
+                            r.mockups.forEach(url => {
+                                html += `<img src="${url}" style="width:80px; height:80px; object-fit:cover; border-radius:6px; border:1px solid #333;" loading="lazy">`;
+                            });
+                            html += `</div>`;
                         }
                         if (r.seo) {
                             const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

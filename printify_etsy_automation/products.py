@@ -359,27 +359,77 @@ def list_product_types() -> list[dict]:
     ]
 
 
+def _variant_matches(title: str, filters: list[str]) -> bool:
+    """Check if a variant title matches any of the filter keywords."""
+    title_lower = title.lower()
+    for f in filters:
+        if re.search(rf"\b{re.escape(f)}\b", title_lower, re.IGNORECASE):
+            return True
+    return False
+
+
+# Size tiers for automatic upcharges.  Keys are matched as whole words
+# against the variant title (case-insensitive).
+DEFAULT_SIZE_UPCHARGES: dict[str, int] = {
+    "2XL": 200,   # +$2.00
+    "3XL": 400,   # +$4.00
+    "4XL": 500,   # +$5.00
+    "5XL": 600,   # +$6.00
+}
+
+
 def build_variants(
     variant_data: list[dict],
     price_cents: int = DEFAULT_PRICE,
     default_keyword: str = "",
+    colors: list[str] | None = None,
+    sizes: list[str] | None = None,
+    size_upcharges: dict[str, int] | None = None,
 ) -> list[dict]:
     """Build the variants payload from Printify's variant list.
 
-    Enables all variants with the given price. When *default_keyword* is
-    provided, the first variant whose title contains that keyword (exact,
-    case-insensitive word-boundary match) is marked ``is_default: True``.
+    Args:
+        variant_data: Raw variant dicts from Printify's API.
+        price_cents: Base price in cents for all variants.
+        default_keyword: Word to match for ``is_default`` (e.g. "M").
+        colors: If given, only enable variants whose title contains
+            one of these color names. Others are disabled.
+        sizes: If given, only enable variants whose title contains
+            one of these size names. Others are disabled.
+        size_upcharges: Dict mapping size keywords to extra cents,
+            e.g. ``{"2XL": 200, "3XL": 400}``.  Defaults to
+            ``DEFAULT_SIZE_UPCHARGES`` when *None*.
     """
+    if size_upcharges is None:
+        size_upcharges = DEFAULT_SIZE_UPCHARGES
+
     variants = []
     default_set = False
     for v in variant_data:
+        title = v.get("title", "")
+
+        # Determine whether this variant should be enabled
+        enabled = True
+        if colors and not _variant_matches(title, colors):
+            enabled = False
+        if sizes and not _variant_matches(title, sizes):
+            enabled = False
+
+        # Compute price with size upcharges
+        variant_price = price_cents
+        for size_key, upcharge in size_upcharges.items():
+            if re.search(
+                rf"\b{re.escape(size_key)}\b", title, re.IGNORECASE
+            ):
+                variant_price = price_cents + upcharge
+                break
+
         entry: dict = {
             "id": v["id"],
-            "price": price_cents,
-            "is_enabled": True,
+            "price": variant_price,
+            "is_enabled": enabled,
         }
-        if default_keyword and not default_set:
-            title = v.get("title", "")
+        if default_keyword and not default_set and enabled:
             if re.search(
                 rf"\b{re.escape(default_keyword)}\b", title, re.IGNORECASE
             ):
@@ -387,9 +437,12 @@ def build_variants(
                 default_set = True
         variants.append(entry)
 
-    # If no variant matched the keyword, mark the first one as default
-    if not default_set and variants:
-        variants[0]["is_default"] = True
+    # If no variant matched the keyword, mark the first enabled one as default
+    if not default_set:
+        for entry in variants:
+            if entry["is_enabled"]:
+                entry["is_default"] = True
+                break
 
     return variants
 

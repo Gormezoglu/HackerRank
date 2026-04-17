@@ -45,6 +45,11 @@ async def publish(
     auto_publish: bool = Form(True),
     use_seo: bool = Form(False),
     seo_hint: str = Form(""),
+    colors: str = Form(""),
+    sizes: str = Form(""),
+    size_upcharge: bool = Form(True),
+    remove_bg: bool = Form(False),
+    auto_crop: bool = Form(False),
 ):
     """Handle the publish form submission."""
     # Validate file type
@@ -64,6 +69,8 @@ async def publish(
     ]
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else None
     price_cents = int(price * 100) if price else 0
+    color_list = [c.strip() for c in colors.split(",") if c.strip()] if colors else None
+    size_list = [s.strip() for s in sizes.split(",") if s.strip()] if sizes else None
 
     try:
         results = publish_design(
@@ -76,6 +83,11 @@ async def publish(
             auto_publish=auto_publish,
             use_seo=use_seo,
             seo_hint=seo_hint,
+            colors=color_list,
+            sizes=size_list,
+            size_upcharges=None if size_upcharge else {},
+            remove_bg=remove_bg,
+            auto_crop=auto_crop,
         )
         return JSONResponse(content={"success": True, "results": results})
 
@@ -88,6 +100,31 @@ async def publish(
 @app.get("/api/products")
 async def api_product_types():
     return list_product_types()
+
+
+@app.get("/api/shop-products")
+async def api_shop_products(page: int = 1):
+    """List products in the Printify shop."""
+    from .printify_client import PrintifyClient
+    client = PrintifyClient()
+    return client.list_products(page=page)
+
+
+@app.get("/api/orders")
+async def api_orders(page: int = 1, limit: int = 25):
+    """List recent orders."""
+    from .printify_client import PrintifyClient
+    client = PrintifyClient()
+    return client.get_orders(page=page, limit=limit)
+
+
+@app.put("/api/products/{product_id}")
+async def api_update_product(product_id: str, request: Request):
+    """Update a product's fields."""
+    from .printify_client import PrintifyClient
+    client = PrintifyClient()
+    body = await request.json()
+    return client.update_product(product_id, **body)
 
 
 @app.get("/api/health")
