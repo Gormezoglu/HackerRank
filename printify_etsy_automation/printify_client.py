@@ -123,6 +123,7 @@ class PrintifyClient:
         }
         if tags:
             payload["tags"] = tags[:13]  # Etsy allows max 13 tags
+        payload["is_economy_shipping_enabled"] = True
         return self._request(
             "POST", f"/shops/{shop_id}/products.json", json=payload
         )
