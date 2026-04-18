@@ -271,7 +271,12 @@ def _generate_heuristic(
         "phone case", "birthday gift", "angel number", "zodiac sign",
         "star sign", "gift idea", "self care", "mental health",
         "wall art", "art print", "gift for her", "gift for him",
-        "custom design", "unique gift",
+        "custom design", "unique gift", "motivational quote",
+        "keep going", "you got this", "never give up", "one day",
+        "new beginnings", "trust the process", "graphic tee",
+        "coffee mug", "tote bag", "canvas print", "vinyl sticker",
+        "inspirational quote", "spiritual gift", "aesthetic case",
+        "minimalist case",
     ]
     phrase_tags: list[str] = []
     remaining = list(all_lower)
