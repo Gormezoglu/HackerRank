@@ -1,0 +1,12 @@
+zodiac_aries.png: aries zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_taurus.png: taurus zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_gemini.png: gemini zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_cancer.png: cancer zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_leo.png: leo zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_virgo.png: virgo zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_libra.png: libra zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_scorpio.png: scorpio zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_sagittarius.png: sagittarius zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_capricorn.png: capricorn zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_aquarius.png: aquarius zodiac constellation phone case astrology minimalist tattoo style birthday gift
+zodiac_pisces.png: pisces zodiac constellation phone case astrology minimalist tattoo style birthday gift
