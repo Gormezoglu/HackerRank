@@ -2,6 +2,9 @@
 
 Fetches orders and products from Printify, joins them, and produces
 breakdowns by design, product type, time period, and A/B title variant.
+
+Collection and A/B membership come from the local tracking registry
+(see registry.py), keyed by Printify product ID — not from product tags.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .printify_client import PrintifyClient
+from . import registry
 
 
 @dataclass
@@ -23,6 +27,7 @@ class DesignStats:
     product_type: str = ""
     collection: str = ""
     ab_variant: str = ""
+    ab_experiment: str = ""
     units_sold: int = 0
     revenue_cents: int = 0
     orders: list[str] = field(default_factory=list)
@@ -80,25 +85,19 @@ def fetch_product_map(
     return products
 
 
-def _extract_collection(product: dict) -> str:
-    """Extract collection name from product tags (convention: 'collection:name')."""
-    for tag in product.get("tags", []):
-        if tag.lower().startswith("collection:"):
-            return tag.split(":", 1)[1].strip()
-    return ""
-
-
-def _extract_ab_variant(product: dict) -> str:
-    """Extract A/B variant label from product tags (convention: 'ab:A')."""
-    for tag in product.get("tags", []):
-        if tag.lower().startswith("ab:"):
-            return tag.split(":", 1)[1].strip()
-    return ""
+def _load_tracking(registry_path: Optional[str] = None) -> dict[str, dict]:
+    """Load the tracking registry; an unreadable one yields no tracking."""
+    try:
+        return registry.load_registry(registry_path)
+    except registry.RegistryError as exc:
+        print(f"  [warning] {exc} — collection and A/B breakdowns unavailable.")
+        return {}
 
 
 def compute_analytics(
     client: PrintifyClient,
     days: int = 30,
+    registry_path: Optional[str] = None,
 ) -> dict:
     """Compute full analytics breakdown.
 
@@ -106,11 +105,14 @@ def compute_analytics(
         by_product: list of DesignStats sorted by revenue (descending)
         by_product_type: {type: {units, revenue_cents}}
         by_collection: {collection: {units, revenue_cents}}
-        by_ab_variant: {title: {units, revenue_cents, variant}}
+        by_ab_variant: {ab_experiment: {variants: {label: {units,
+            revenue_cents, product_id, title}}, total_units, total_revenue,
+            source_image, product_type}}
         totals: {units, revenue_cents, order_count}
     """
     orders = fetch_all_orders(client, days=days)
     products = fetch_product_map(client)
+    tracking = _load_tracking(registry_path)
 
     # Build per-product stats
     stats: dict[str, DesignStats] = {}
@@ -124,11 +126,13 @@ def compute_analytics(
 
             if pid not in stats:
                 product = products.get(pid, {})
+                tracked = tracking.get(pid) or {}
                 stats[pid] = DesignStats(
                     product_id=pid,
                     title=product.get("title", "Unknown"),
-                    collection=_extract_collection(product),
-                    ab_variant=_extract_ab_variant(product),
+                    collection=tracked.get("collection", "") or "",
+                    ab_variant=tracked.get("ab_label", "") or "",
+                    ab_experiment=tracked.get("ab_experiment", "") or "",
                 )
 
             qty = li.get("quantity", 1)
@@ -163,23 +167,30 @@ def compute_analytics(
         by_collection[col]["units"] += s.units_sold
         by_collection[col]["revenue_cents"] += s.revenue_cents
 
-    # Aggregate A/B variants (group by base title without variant suffix)
-    by_ab: dict[str, dict] = defaultdict(
-        lambda: {"variants": {}, "total_units": 0, "total_revenue": 0}
-    )
+    # Aggregate A/B variants: all variants of one design + product type
+    # share an ab_experiment id in the tracking registry.
+    by_ab: dict[str, dict] = {}
     for s in by_product:
-        if s.ab_variant:
-            # Strip variant suffix to get base title
-            base_title = s.title
-            for suffix in [" [A]", " [B]", " [C]", " [D]", " [E]"]:
-                base_title = base_title.replace(suffix, "")
-            by_ab[base_title]["variants"][s.ab_variant] = {
+        if s.ab_variant and s.ab_experiment:
+            tracked = tracking.get(s.product_id) or {}
+            group = by_ab.setdefault(
+                s.ab_experiment,
+                {
+                    "variants": {},
+                    "total_units": 0,
+                    "total_revenue": 0,
+                    "source_image": tracked.get("source_image", ""),
+                    "product_type": tracked.get("product_type", ""),
+                },
+            )
+            group["variants"][s.ab_variant] = {
                 "units": s.units_sold,
                 "revenue_cents": s.revenue_cents,
                 "product_id": s.product_id,
+                "title": s.title,
             }
-            by_ab[base_title]["total_units"] += s.units_sold
-            by_ab[base_title]["total_revenue"] += s.revenue_cents
+            group["total_units"] += s.units_sold
+            group["total_revenue"] += s.revenue_cents
 
     # Totals
     total_units = sum(s.units_sold for s in by_product)
@@ -193,6 +204,7 @@ def compute_analytics(
                 "product_type": s.product_type,
                 "collection": s.collection,
                 "ab_variant": s.ab_variant,
+                "ab_experiment": s.ab_experiment,
                 "units_sold": s.units_sold,
                 "revenue_cents": s.revenue_cents,
                 "order_count": len(s.orders),
@@ -201,7 +213,7 @@ def compute_analytics(
         ],
         "by_product_type": dict(by_type),
         "by_collection": dict(by_collection),
-        "by_ab_variant": dict(by_ab),
+        "by_ab_variant": by_ab,
         "totals": {
             "units": total_units,
             "revenue_cents": total_revenue,
@@ -287,9 +299,12 @@ def print_analytics_report(data: dict) -> None:
     if by_ab:
         print(f"  A/B Test Results")
         print(f"  {'-' * 58}")
-        for base_title, info in by_ab.items():
-            short = base_title[:40]
-            print(f"  {short}")
+        for experiment, info in by_ab.items():
+            label = " / ".join(
+                part for part in
+                (info.get("source_image"), info.get("product_type")) if part
+            ) or experiment
+            print(f"  {label[:40]}")
             for variant, vdata in sorted(info["variants"].items()):
                 winner = ""
                 # Mark the variant with most revenue
@@ -302,7 +317,7 @@ def print_analytics_report(data: dict) -> None:
                     f"    [{variant}] "
                     f"{vdata['units']:3d} units  "
                     f"${vdata['revenue_cents'] / 100:7.2f}"
-                    f"{winner}"
+                    f"{winner}  {str(vdata.get('title', ''))[:40]}"
                 )
         print()
 

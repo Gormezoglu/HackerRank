@@ -18,3 +18,9 @@ DEFAULT_DESCRIPTION = os.getenv(
     "Beautiful custom-designed product. Printed with care and shipped to your door.",
 )
 DEFAULT_PRICE = int(os.getenv("DEFAULT_PRICE_CENTS", "2499"))  # price in cents
+
+# Local tracking registry (collection / A-B membership per Printify product).
+# Kept out of Etsy tags; override the location with PRINTIFY_TRACKING_REGISTRY.
+TRACKING_REGISTRY_PATH = os.getenv("PRINTIFY_TRACKING_REGISTRY") or str(
+    Path(__file__).resolve().parent.parent / "printify_tracking_registry.json"
+)

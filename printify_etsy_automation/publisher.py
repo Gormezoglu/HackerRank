@@ -1,6 +1,9 @@
 """High-level publish workflow: image → product → Etsy."""
 
 import io
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 
 from .printify_client import PrintifyClient
 from .products import (
@@ -13,6 +16,7 @@ from .products import (
 )
 from .image_utils import preprocess_image
 from .seo import generate_seo, ETSY_MAX_TAGS
+from . import registry
 
 
 def _merge_tags(
@@ -76,6 +80,8 @@ def publish_design(
     auto_crop: bool = False,
     collection: str = "",
     ab_titles: int = 0,
+    created_at: str | None = None,
+    registry_path: str | None = None,
 ) -> list[dict]:
     """Publish a design to one or more product types on Etsy via Printify.
 
@@ -90,10 +96,33 @@ def publish_design(
         api_token: Printify API token (overrides .env).
         shop_id: Printify shop ID (overrides .env).
         auto_publish: If True, automatically publish to Etsy.
+        collection: Collection name, stored in the local tracking registry.
+        ab_titles: Number of A/B title variants per product type.
+        created_at: Timestamp stored in the tracking registry (ISO 8601);
+            defaults to the current UTC time when the function is called.
+        registry_path: Tracking registry file (defaults to
+            ``config.TRACKING_REGISTRY_PATH``).
 
     Returns:
-        List of result dicts with product info and status.
+        List of result dicts, one per product (per A/B variant). Each has
+        ``product_type`` and ``status``: "created" / "publishing" on
+        success, or "error" with ``message``, the failed ``step``
+        ("variants", "prepare", "create", "tags" or "publish") and ``product_id`` if
+        the product had already been created. A failure on one product
+        never discards the results of the others. Only problems that occur
+        before anything is created (bad arguments, image upload) raise.
     """
+    if created_at is None:
+        created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    # Remember the original file name before preprocessing renames it.
+    if image_path:
+        source_image = Path(image_path).name
+    elif image_bytes:
+        source_image = image_bytes[1]
+    else:
+        source_image = ""
+
     client = PrintifyClient(api_token=api_token, shop_id=shop_id)
 
     if not product_types:
@@ -196,74 +225,91 @@ def publish_design(
         # Priority: user/SEO tags first, then product-specific defaults.
         product_tags = _merge_tags(tags, blueprint.default_tags)
 
-        # Inject collection and A/B tracking tags (these use a reserved
-        # prefix format so analytics can parse them back out).
-        meta_tags: list[str] = []
-        if collection:
-            meta_tags.append(f"collection:{collection}")
-        # Meta tags go at the end, after the 13 Etsy-visible tags.
-        # Printify stores them all, Etsy only shows the first 13.
-
         print(f"\n  Creating product: {blueprint.name}")
 
         # Step 2: Fetch available variants from the API
-        variant_data = client.get_variants(
-            blueprint.blueprint_id, blueprint.print_provider_id
-        )
-        raw_variants = variant_data.get("variants", [])
+        try:
+            variant_data = client.get_variants(
+                blueprint.blueprint_id, blueprint.print_provider_id
+            )
+            raw_variants = variant_data.get("variants", [])
+        except Exception as exc:  # noqa: BLE001 - one product must not sink the rest
+            print(f"  [error] Fetching variants failed: {exc}")
+            results.append(
+                {
+                    "product_type": pt,
+                    "status": "error",
+                    "step": "variants",
+                    "message": f"Fetching variants failed: {exc}",
+                }
+            )
+            continue
         if not raw_variants:
             results.append(
                 {
                     "product_type": pt,
                     "status": "error",
+                    "step": "variants",
                     "message": "No variants available for this blueprint/provider.",
                 }
             )
             continue
 
-        variants = build_variants(
-            raw_variants, product_price,
-            default_keyword=blueprint.default_variant_keyword,
-            colors=colors,
-            sizes=sizes,
-            size_upcharges=size_upcharges,
-        )
-        variant_ids = [v["id"] for v in raw_variants]
-
-        # Step 3: Compute smart scale based on image vs print area dimensions
-        scale = 1.0
-        ph_size = extract_placeholder_size(
-            raw_variants, blueprint.print_area_key
-        )
-        if ph_size and image_dims:
-            img_w, img_h = image_dims
-            ph_w, ph_h = ph_size
-            scale = compute_scale(img_w, img_h, ph_w, ph_h, fit="contain")
-            print(
-                f"  Print area: {ph_w}x{ph_h}px | "
-                f"Image: {img_w}x{img_h}px | Scale: {scale:.3f}"
+        try:
+            variants = build_variants(
+                raw_variants, product_price,
+                default_keyword=blueprint.default_variant_keyword,
+                colors=colors,
+                sizes=sizes,
+                size_upcharges=size_upcharges,
             )
-        elif ph_size:
-            print(
-                f"  Print area: {ph_size[0]}x{ph_size[1]}px | "
-                f"Scale: 1.0 (install Pillow for smart scaling)"
+            variant_ids = [v["id"] for v in raw_variants]
+
+            # Step 3: Compute smart scale based on image vs print area dimensions
+            scale = 1.0
+            ph_size = extract_placeholder_size(
+                raw_variants, blueprint.print_area_key
             )
+            if ph_size and image_dims:
+                img_w, img_h = image_dims
+                ph_w, ph_h = ph_size
+                scale = compute_scale(img_w, img_h, ph_w, ph_h, fit="contain")
+                print(
+                    f"  Print area: {ph_w}x{ph_h}px | "
+                    f"Image: {img_w}x{img_h}px | Scale: {scale:.3f}"
+                )
+            elif ph_size:
+                print(
+                    f"  Print area: {ph_size[0]}x{ph_size[1]}px | "
+                    f"Scale: 1.0 (install Pillow for smart scaling)"
+                )
 
-        # Step 4: Check resolution quality
-        resolution_warning = None
-        if ph_size and image_dims:
-            img_w, img_h = image_dims
-            ph_w, ph_h = ph_size
-            res_check = check_resolution(img_w, img_h, ph_w, ph_h)
-            if res_check["quality"] != "good":
-                resolution_warning = res_check
-                icon = "!!" if res_check["quality"] == "low" else "!"
-                print(f"  [{icon}] {res_check['message']}")
+            # Step 4: Check resolution quality
+            resolution_warning = None
+            if ph_size and image_dims:
+                img_w, img_h = image_dims
+                ph_w, ph_h = ph_size
+                res_check = check_resolution(img_w, img_h, ph_w, ph_h)
+                if res_check["quality"] != "good":
+                    resolution_warning = res_check
+                    icon = "!!" if res_check["quality"] == "low" else "!"
+                    print(f"  [{icon}] {res_check['message']}")
 
-        # Step 5: Build print areas
-        print_areas = build_print_areas(
-            image_id, blueprint.print_area_key, variant_ids, scale=scale
-        )
+            # Step 5: Build print areas
+            print_areas = build_print_areas(
+                image_id, blueprint.print_area_key, variant_ids, scale=scale
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [error] Preparing product failed: {exc}")
+            results.append(
+                {
+                    "product_type": pt,
+                    "status": "error",
+                    "step": "prepare",
+                    "message": f"Preparing product failed: {exc}",
+                }
+            )
+            continue
 
         # Determine which titles to create (1 normally, N for A/B testing)
         titles_to_create: list[tuple[str, str]] = [(product_title, "")]
@@ -274,34 +320,68 @@ def publish_design(
                 for i, variant_title in enumerate(ab_title_variants)
             ]
 
+        # All A/B variants of this design + product type share one id.
+        ab_experiment = uuid.uuid4().hex if ab_title_variants else ""
+
         for variant_title, ab_label in titles_to_create:
-            # Add A/B label to title and tags
+            # The A/B label is tracked in the registry and the result dict,
+            # never in the buyer-visible title or tags.
             final_title = variant_title
-            final_tags = list(product_tags) + list(meta_tags)
+            final_tags = list(product_tags)
             if ab_label:
-                final_title = f"{variant_title} [{ab_label}]"
-                final_tags.append(f"ab:{ab_label}")
                 print(f"  A/B variant [{ab_label}]: {final_title}")
 
-            # Step 6: Create the product
-            product = client.create_product(
-                blueprint_id=blueprint.blueprint_id,
-                print_provider_id=blueprint.print_provider_id,
-                variants=variants,
-                print_areas=print_areas,
-                title=final_title,
-                description=product_desc,
-                tags=final_tags,
-            )
+            result = {
+                "product_type": pt,
+                "title": final_title,
+                "status": "error",
+            }
+            if collection:
+                result["collection"] = collection
+            if ab_label:
+                result["ab_variant"] = ab_label
+                result["ab_experiment"] = ab_experiment
 
-            product_id = product["id"]
+            # Step 6: Create the product
+            try:
+                product = client.create_product(
+                    blueprint_id=blueprint.blueprint_id,
+                    print_provider_id=blueprint.print_provider_id,
+                    variants=variants,
+                    print_areas=print_areas,
+                    title=final_title,
+                    description=product_desc,
+                    tags=final_tags,
+                )
+                product_id = product["id"]
+            except Exception as exc:  # noqa: BLE001
+                print(f"  [error] Creating product failed: {exc}")
+                result["step"] = "create"
+                result["message"] = f"Creating product failed: {exc}"
+                results.append(result)
+                continue
+
+            result["product_id"] = product_id
+            result["status"] = "created"
             print(f"  Product created. ID: {product_id}")
 
-            # Printify's create endpoint silently drops tags —
-            # update them via PUT immediately after creation.
-            if final_tags:
-                client.update_product(product_id, tags=final_tags[:13])
-                print(f"  Tags set: {len(final_tags[:13])}/13")
+            # Record tracking data locally as soon as the product exists.
+            try:
+                registry.record_product(
+                    product_id,
+                    collection=collection,
+                    ab_experiment=ab_experiment if ab_label else "",
+                    ab_label=ab_label,
+                    product_type=pt,
+                    source_image=source_image,
+                    created_at=created_at,
+                    path=registry_path,
+                )
+            except Exception as exc:  # noqa: BLE001 - never lose the result
+                print(f"  [warning] Tracking registry not updated: {exc}")
+                result["tracking_warning"] = (
+                    f"Tracking registry not updated: {exc}"
+                )
 
             # Fetch mockup images generated by Printify
             mockup_urls = []
@@ -315,19 +395,7 @@ def publish_design(
                     print(f"  Mockups: {len(mockup_urls)} images available")
             except Exception:
                 pass
-
-            result = {
-                "product_type": pt,
-                "product_id": product_id,
-                "title": final_title,
-                "status": "created",
-                "mockups": mockup_urls,
-            }
-
-            if collection:
-                result["collection"] = collection
-            if ab_label:
-                result["ab_variant"] = ab_label
+            result["mockups"] = mockup_urls
 
             if resolution_warning:
                 result["resolution_warning"] = {
@@ -341,10 +409,37 @@ def publish_design(
             if seo_meta:
                 result["seo"] = seo_meta.as_dict()
 
+            # Printify's create endpoint silently drops tags —
+            # update them via PUT immediately after creation.
+            if final_tags:
+                try:
+                    client.update_product(product_id, tags=final_tags)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  [error] Setting tags failed: {exc}")
+                    result["status"] = "error"
+                    result["step"] = "tags"
+                    result["message"] = (
+                        f"Product was created but setting tags failed "
+                        f"(not published): {exc}"
+                    )
+                    results.append(result)
+                    continue
+                print(f"  Tags set: {len(final_tags)}/{ETSY_MAX_TAGS}")
+
             # Step 7: Publish to Etsy
             if auto_publish:
                 print(f"  Publishing to Etsy...")
-                client.publish_product(product_id)
+                try:
+                    client.publish_product(product_id)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  [error] Publishing failed: {exc}")
+                    result["status"] = "error"
+                    result["step"] = "publish"
+                    result["message"] = (
+                        f"Product was created but publishing failed: {exc}"
+                    )
+                    results.append(result)
+                    continue
                 result["status"] = "publishing"
                 print(f"  Product is being published to Etsy!")
 

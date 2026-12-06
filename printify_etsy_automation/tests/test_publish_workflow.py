@@ -1,0 +1,229 @@
+"""Tests for publish_design: partial failures and tracking (no live API)."""
+
+import json
+
+import pytest
+
+from printify_etsy_automation import publisher, registry
+from printify_etsy_automation.products import PRODUCTS
+
+TYPES = list(PRODUCTS.keys())[:3]
+
+
+class FakeClient:
+    """In-memory stand-in for PrintifyClient."""
+
+    def __init__(self, **failures):
+        # failures: step name -> set of 1-based call numbers that raise
+        self.failures = {k: set(v) for k, v in failures.items()}
+        self.calls = {"variants": 0, "create": 0, "tags": 0, "publish": 0}
+        self.created = []      # kwargs of each successful create_product
+        self.tag_updates = []  # (product_id, tags)
+        self.published = []
+
+    def _maybe_fail(self, step):
+        self.calls[step] += 1
+        if self.calls[step] in self.failures.get(step, ()):
+            raise RuntimeError(f"Printify API error 500: {step} boom")
+
+    def upload_image_from_file(self, path):
+        if "upload" in self.failures:
+            raise RuntimeError("Printify API error 500: upload boom")
+        return {"id": "img1"}
+
+    def upload_image_from_bytes(self, data, filename):
+        return {"id": "img1"}
+
+    def get_variants(self, blueprint_id, print_provider_id):
+        self._maybe_fail("variants")
+        return {
+            "variants": [
+                {"id": 1, "title": "One / S", "options": {}, "placeholders": []},
+            ]
+        }
+
+    def create_product(self, **kwargs):
+        self._maybe_fail("create")
+        self.created.append(kwargs)
+        return {"id": f"prod{len(self.created)}", "images": []}
+
+    def update_product(self, product_id, **fields):
+        self._maybe_fail("tags")
+        self.tag_updates.append((product_id, fields.get("tags")))
+        return {}
+
+    def publish_product(self, product_id):
+        self._maybe_fail("publish")
+        self.published.append(product_id)
+        return {"status": "publishing", "product_id": product_id}
+
+
+@pytest.fixture
+def image(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "design.png"
+    Image.new("RGBA", (50, 50), (255, 0, 0, 255)).save(path)
+    return str(path)
+
+
+@pytest.fixture
+def use_client(monkeypatch):
+    def _install(**failures):
+        client = FakeClient(**failures)
+        monkeypatch.setattr(publisher, "PrintifyClient", lambda **kw: client)
+        return client
+
+    return _install
+
+
+def _publish(image, **kwargs):
+    kwargs.setdefault("product_types", TYPES)
+    kwargs.setdefault("title", "My Title")
+    return publisher.publish_design(image_path=image, **kwargs)
+
+
+# ── Fix A: partial failures ──────────────────────────────────────────
+
+class TestPartialFailure:
+    def test_create_error_keeps_other_results(self, image, use_client):
+        client = use_client(create={2})
+        results = _publish(image)
+
+        assert [r["product_type"] for r in results] == TYPES
+        assert [r["status"] for r in results] == ["publishing", "error", "publishing"]
+        assert results[0]["product_id"] == "prod1"
+        assert "product_id" not in results[1]
+        assert "create boom" in results[1]["message"]
+        assert results[1]["step"] == "create"
+        assert results[2]["product_id"] == "prod2"
+        assert client.published == ["prod1", "prod2"]
+
+    def test_variant_fetch_error_keeps_other_results(self, image, use_client):
+        use_client(variants={1})
+        results = _publish(image)
+        assert [r["status"] for r in results] == ["error", "publishing", "publishing"]
+        assert results[0]["step"] == "variants"
+        assert "variants boom" in results[0]["message"]
+
+    def test_tag_update_error_reports_product_id_and_does_not_publish(
+        self, image, use_client
+    ):
+        client = use_client(tags={1})
+        results = _publish(image)
+        assert [r["status"] for r in results] == ["error", "publishing", "publishing"]
+        assert results[0]["product_id"] == "prod1"
+        assert results[0]["step"] == "tags"
+        assert "tags boom" in results[0]["message"]
+        assert "prod1" not in client.published
+
+    def test_publish_error_reports_product_id(self, image, use_client):
+        use_client(publish={3})
+        results = _publish(image)
+        assert [r["status"] for r in results] == ["publishing", "publishing", "error"]
+        assert results[2]["product_id"] == "prod3"
+        assert results[2]["step"] == "publish"
+        assert "publish boom" in results[2]["message"]
+
+    def test_ab_variant_failure_is_independent(self, image, use_client):
+        use_client(create={1})
+        results = _publish(
+            image, product_types=TYPES[:1], use_seo=True, ab_titles=2,
+            description="d", tags=["x"],
+        )
+        assert [r["status"] for r in results] == ["error", "publishing"]
+        assert [r["ab_variant"] for r in results] == ["A", "B"]
+
+    def test_upload_failure_still_raises(self, image, use_client):
+        use_client(upload={1})
+        with pytest.raises(RuntimeError):
+            _publish(image)
+
+    def test_unknown_product_type_still_raises(self, image, use_client):
+        use_client()
+        with pytest.raises(ValueError):
+            _publish(image, product_types=["nope"])
+
+    def test_registry_failure_does_not_lose_result(
+        self, image, use_client, tmp_path
+    ):
+        use_client()
+        bad = tmp_path / "bad_registry.json"
+        bad.write_text("{corrupt", encoding="utf-8")
+        results = _publish(image, product_types=TYPES[:1], registry_path=str(bad))
+        assert results[0]["status"] == "publishing"
+        assert results[0]["product_id"] == "prod1"
+        assert "tracking_warning" in results[0]
+        assert bad.read_text(encoding="utf-8") == "{corrupt"
+
+
+# ── Fix C: tracking via registry, not tags/titles ────────────────────
+
+class TestTracking:
+    def test_no_meta_tags_and_no_label_in_title(self, image, use_client):
+        client = use_client()
+        results = _publish(
+            image, product_types=TYPES[:2], collection="Angel Numbers",
+            use_seo=True, ab_titles=2, description="d", tags=["x"],
+        )
+        assert len(results) == 4
+        sent_tags = [c["tags"] for c in client.created] + [
+            tags for _, tags in client.tag_updates
+        ]
+        for tags in sent_tags:
+            assert len(tags) <= 13
+            assert not any(t.startswith(("collection:", "ab:")) for t in tags)
+        for created in client.created:
+            assert "[A]" not in created["title"]
+            assert "[B]" not in created["title"]
+            assert len(created["title"]) <= 140
+        assert [r["title"] for r in results] == [c["title"] for c in client.created]
+        assert [r["ab_variant"] for r in results] == ["A", "B", "A", "B"]
+
+    def test_registry_records_collection_and_ab(
+        self, image, use_client, _isolated_tracking_registry
+    ):
+        use_client()
+        results = _publish(
+            image, product_types=TYPES[:2], collection="Angel Numbers",
+            use_seo=True, ab_titles=2, description="d", tags=["x"],
+            created_at="2026-05-01T00:00:00+00:00",
+        )
+        reg = registry.load_registry(_isolated_tracking_registry)
+        assert set(reg) == {"prod1", "prod2", "prod3", "prod4"}
+        for r in results:
+            rec = reg[r["product_id"]]
+            assert rec["collection"] == "Angel Numbers"
+            assert rec["ab_label"] == r["ab_variant"]
+            assert rec["ab_experiment"] == r["ab_experiment"]
+            assert rec["product_type"] == r["product_type"]
+            assert rec["source_image"] == "design.png"
+            assert rec["created_at"] == "2026-05-01T00:00:00+00:00"
+        # Variants of one design + product type share an experiment id;
+        # different product types do not.
+        assert reg["prod1"]["ab_experiment"] == reg["prod2"]["ab_experiment"] != ""
+        assert reg["prod3"]["ab_experiment"] == reg["prod4"]["ab_experiment"] != ""
+        assert reg["prod1"]["ab_experiment"] != reg["prod3"]["ab_experiment"]
+
+    def test_registry_keeps_entries_across_calls_and_explicit_path(
+        self, image, use_client, tmp_path
+    ):
+        path = tmp_path / "custom_registry.json"
+        registry.record_product("old", collection="Old", path=path)
+        use_client()
+        _publish(image, product_types=TYPES[:1], collection="New",
+                 registry_path=str(path))
+        reg = registry.load_registry(path)
+        assert reg["old"]["collection"] == "Old"
+        assert reg["prod1"]["collection"] == "New"
+        assert reg["prod1"]["ab_label"] == ""
+        assert reg["prod1"]["ab_experiment"] == ""
+        assert reg["prod1"]["created_at"]
+
+    def test_product_is_tracked_even_if_publish_fails(
+        self, image, use_client, _isolated_tracking_registry
+    ):
+        use_client(publish={1})
+        _publish(image, product_types=TYPES[:1], collection="C")
+        reg = registry.load_registry(_isolated_tracking_registry)
+        assert reg["prod1"]["collection"] == "C"

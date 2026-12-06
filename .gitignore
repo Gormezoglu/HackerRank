@@ -9,3 +9,7 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+
+# Printify tracking registry (local data, see printify_etsy_automation/registry.py)
+printify_tracking_registry.json
+printify_tracking_registry.json.lock

@@ -718,13 +718,21 @@
 
                 const data = await resp.json();
 
-                if (data.success) {
-                    let html = '<strong>Products created successfully!</strong><br><br>';
+                if (Array.isArray(data.results) && data.results.length > 0) {
+                    const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+                    const isOk = r => r.status === 'publishing' || r.status === 'created';
+                    const failedCount = data.results.filter(r => !isOk(r)).length;
+                    const allOk = data.success === true && failedCount === 0;
+                    let html = allOk
+                        ? '<strong>Products created successfully!</strong><br><br>'
+                        : `<strong>${failedCount} of ${data.results.length} product(s) failed — see details below.</strong><br><br>`;
                     data.results.forEach(r => {
                         const icon = r.status === 'publishing' || r.status === 'created' ? '&#10003;' : '&#10007;';
                         html += `<div class="result-item">${icon} <strong>${r.product_type}</strong>: ${r.status}`;
                         if (r.product_id) html += ` (ID: ${r.product_id})`;
-                        if (r.message) html += ` — ${r.message}`;
+                        if (r.ab_variant) html += ` [variant ${esc(r.ab_variant)}]`;
+                        if (r.message) html += ` — ${esc(r.message)}`;
+                        if (r.tracking_warning) html += `<br>&#9888; ${esc(r.tracking_warning)}`;
                         if (r.resolution_warning) {
                             const w = r.resolution_warning;
                             const cls = w.quality === 'low' ? 'low' : 'acceptable';
@@ -738,7 +746,6 @@
                             html += `</div>`;
                         }
                         if (r.seo) {
-                            const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
                             html += `<div style="margin-top:8px; padding:8px 10px; background:#222; border-radius:6px; font-size:0.85rem; color:#bbb;">`;
                             html += `<div style="color:#888; font-size:0.75rem; margin-bottom:4px;">SEO (${esc(r.seo.source)})</div>`;
                             html += `<div><strong>Title:</strong> ${esc(r.seo.title)}</div>`;
@@ -748,7 +755,7 @@
                         }
                         html += '</div>';
                     });
-                    showStatus('success', html);
+                    showStatus(allOk ? 'success' : 'error', html);
                 } else {
                     showStatus('error', data.error || 'Unknown error occurred.');
                 }

@@ -93,7 +93,17 @@ async def publish(
             collection=collection,
             ab_titles=ab_titles,
         )
-        return JSONResponse(content={"success": True, "results": results})
+        # A partial result is reported honestly: every per-product result is
+        # returned, and "success" is false as soon as one of them failed.
+        failed = [
+            r for r in results if r.get("status") not in ("created", "publishing")
+        ]
+        content = {"success": not failed, "results": results}
+        if failed:
+            content["error"] = (
+                f"{len(failed)} of {len(results)} product(s) failed."
+            )
+        return JSONResponse(content=content)
 
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})

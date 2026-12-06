@@ -78,18 +78,35 @@ def cmd_publish(args):
     print(f"\n{'='*50}")
     print(f"  Results")
     print(f"{'='*50}")
+    failures = [r for r in results if r["status"] not in ("created", "publishing")]
     for r in results:
         status_icon = "✓" if r["status"] in ("created", "publishing") else "✗"
-        print(f"  {status_icon} {r['product_type']}: {r['status']}")
+        label = r["product_type"]
+        if r.get("ab_variant"):
+            label += f" [{r['ab_variant']}]"
+        print(f"  {status_icon} {label}: {r['status']}")
         if "product_id" in r:
             print(f"    Product ID: {r['product_id']}")
         if "message" in r:
             print(f"    Message: {r['message']}")
+        if "tracking_warning" in r:
+            print(f"    [WARNING] {r['tracking_warning']}")
         if "resolution_warning" in r:
             warn = r["resolution_warning"]
             severity = "WARNING" if warn["quality"] == "low" else "Note"
             print(f"    [{severity}] {warn['message']}")
     print()
+
+    if failures:
+        print(f"  {len(failures)} of {len(results)} product(s) FAILED:")
+        for r in failures:
+            where = f" (product {r['product_id']} exists)" if r.get("product_id") else ""
+            print(
+                f"    ✗ {r['product_type']}{where}: "
+                f"{r.get('message', r['status'])}"
+            )
+        print()
+        sys.exit(1)
 
 
 def cmd_analytics(args):
@@ -373,7 +390,8 @@ def main():
     pub.add_argument(
         "--collection",
         help="Collection name to group this product under "
-        "(e.g. 'Motivational Quotes'). Stored as a tag for analytics.",
+        "(e.g. 'Motivational Quotes'). Stored in the local tracking "
+        "registry for analytics.",
     )
     pub.add_argument(
         "--ab-titles",
@@ -434,7 +452,8 @@ def main():
     )
     bat.add_argument(
         "--collection",
-        help="Collection name to tag all products in this batch",
+        help="Collection name recorded (in the local tracking registry) "
+        "for all products in this batch",
     )
     bat.set_defaults(func=cmd_batch)
 
