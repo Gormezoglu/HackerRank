@@ -29,15 +29,26 @@ import argparse
 import json
 import sys
 
+from .pricing import dollars_to_cents
 from .printify_client import PrintifyClient
 from .products import PRODUCTS, list_product_types
 from .publisher import publish_design
 
 
+def _price_cents_or_exit(price) -> int:
+    """Convert a --price value to cents; print one line and exit if invalid."""
+    try:
+        return dollars_to_cents(price)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
 def cmd_publish(args):
     product_types = args.product or ["tshirt"]
     tags = [t.strip() for t in args.tags.split(",")] if args.tags else None
-    price_cents = int(args.price * 100) if args.price else 0
+    # An omitted (or zero) price means "use the product's default price".
+    price_cents = _price_cents_or_exit(args.price) if args.price else 0
     colors = [c.strip() for c in args.colors.split(",")] if args.colors else None
     sizes = [s.strip() for s in args.sizes.split(",")] if args.sizes else None
 
@@ -158,6 +169,10 @@ def cmd_bulk_edit(args):
         print("No fields to update. Use --title, --description, --tags, or --price.")
         return
 
+    price_cents = (
+        _price_cents_or_exit(args.price) if args.price is not None else None
+    )
+
     print(f"\n{'='*50}")
     print(f"  Bulk Edit — {len(product_ids)} products")
     print(f"{'='*50}")
@@ -173,7 +188,6 @@ def cmd_bulk_edit(args):
                 # Fetch product to get variants, then update prices
                 product = client.get_product(pid)
                 variant_updates = []
-                price_cents = int(args.price * 100)
                 for v in product.get("variants", []):
                     variant_updates.append({
                         "id": v["id"],
