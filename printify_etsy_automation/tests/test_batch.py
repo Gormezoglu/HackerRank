@@ -496,6 +496,34 @@ class TestFinishIncomplete:
         mug = manifest_of(folder)["processed"]["a.png"]["products"]["mug"]
         assert mug == {"status": "done", "product_ids": ["pA", "pB", "pC"]}
 
+    def test_never_created_variant_keeps_type_from_being_marked_done(
+        self, folder, client, monkeypatch
+    ):
+        def ab_publisher(image_path, product_types, **kw):
+            return [
+                {"product_type": "mug", "status": "error", "step": "create",
+                 "ab_variant": "A", "message": "create boom"},
+                {"product_type": "mug", "status": "error", "step": "tags",
+                 "product_id": "pB", "ab_variant": "B", "message": "tags boom",
+                 "tags": ["x"]},
+            ]
+
+        (folder / "b.png").unlink()
+        monkeypatch.setattr(batch, "publish_design", ab_publisher)
+        run(folder, product_types=["mug"])
+
+        def no_create(*a, **kw):
+            raise AssertionError("must not create a second product")
+
+        monkeypatch.setattr(batch, "publish_design", no_create)
+        run(folder, product_types=["mug"])
+
+        assert client.log == [("tags", "pB", ["x"])]
+        mug = manifest_of(folder)["processed"]["a.png"]["products"]["mug"]
+        assert mug["status"] == "incomplete"
+        assert mug["product_ids"] == ["pB"]
+        assert "create boom" in mug["error"]
+
     def test_finishes_incomplete_and_creates_missing_in_one_run(
         self, folder, fake, client
     ):

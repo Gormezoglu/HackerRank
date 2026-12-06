@@ -123,6 +123,10 @@ def _summarise_results(results: list[dict], product_types: list[str]) -> dict:
             record["pending"] = [
                 _pending_item(r) for r in errors if r.get("product_id")
             ]
+            # Variants that never got a product cannot be finished later.
+            uncreated = [_row_error(r) for r in errors if not r.get("product_id")]
+            if uncreated:
+                record["uncreated"] = uncreated
         summary[pt] = record
     return summary
 
@@ -470,6 +474,19 @@ def batch_publish(
                         for it in remaining
                     ),
                     "pending": remaining,
+                }
+                if rec.get("uncreated"):
+                    recorded[pt]["uncreated"] = rec["uncreated"]
+            elif rec.get("uncreated"):
+                # Everything that exists is finished, but a variant was never
+                # created: not done, and not recreated (that would duplicate).
+                recorded[pt] = {
+                    "status": "incomplete",
+                    "product_ids": ids,
+                    "error": "variant(s) never created: "
+                    + "; ".join(str(e) for e in rec["uncreated"]),
+                    "pending": [],
+                    "uncreated": rec["uncreated"],
                 }
             else:
                 recorded[pt] = {"status": "done", "product_ids": ids}
