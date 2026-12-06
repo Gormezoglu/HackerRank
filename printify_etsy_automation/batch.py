@@ -35,7 +35,7 @@ from typing import Optional
 
 from .publisher import publish_design
 from .registry import atomic_write_json
-from .seo import generate_seo
+from .seo import generate_seo_per_product
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -258,14 +258,16 @@ def batch_publish(
 
         try:
             if dry_run:
-                meta = generate_seo(
+                # Same per-product SEO a real run would use.
+                metas = generate_seo_per_product(
                     image_path=str(img_path),
                     hint=hint,
                     product_types=todo,
                 )
-                print(f"  [dry-run] SEO ({meta.source}):")
-                print(f"    title: {meta.title}")
-                print(f"    tags:  {meta.tags}")
+                for pt, meta in metas.items():
+                    print(f"  [dry-run] SEO for {pt} ({meta.source}):")
+                    print(f"    title: {meta.title}")
+                    print(f"    tags:  {meta.tags}")
                 # A dry run creates nothing, so nothing is recorded: the
                 # manifest is only ever written by a real run.
                 processed.append(rel)

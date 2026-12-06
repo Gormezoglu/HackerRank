@@ -15,7 +15,7 @@ from .products import (
     extract_placeholder_size,
 )
 from .image_utils import preprocess_image
-from .seo import generate_seo, ETSY_MAX_TAGS
+from .seo import generate_seo_per_product, ETSY_MAX_TAGS
 from . import registry
 
 
@@ -176,46 +176,58 @@ def publish_design(
     if image_dims:
         print(f"  Image dimensions: {image_dims[0]}x{image_dims[1]}px")
 
-    # Optional: auto-generate SEO metadata from the image
-    seo_meta = None
+    # Optional: auto-generate SEO metadata from the image. The design is
+    # analysed once; every product type gets its own title/tags so a
+    # listing never carries the keywords of the other product types.
+    seo_by_type: dict = {}
     if use_seo and (not title or not description or not tags):
         print("  Generating SEO metadata...")
-        seo_meta = generate_seo(
+        seo_by_type = generate_seo_per_product(
             image_path=image_path,
             image_bytes=raw_bytes,
             hint=seo_hint,
             product_types=product_types,
+            filename=source_image,
         )
-        print(f"  SEO source: {seo_meta.source}")
-        if not title:
-            title = seo_meta.title
-        if not description:
-            description = seo_meta.description
-        if not tags:
-            tags = seo_meta.tags
+        sources = sorted({m.source for m in seo_by_type.values()})
+        print(f"  SEO source: {', '.join(sources)}")
 
-    # A/B title variants: generate alternative titles for split testing
-    ab_title_variants: list[str] = []
-    if ab_titles >= 2 and use_seo:
-        ab_title_variants = _generate_ab_titles(
-            base_title=title,
-            hint=seo_hint,
-            count=ab_titles,
-            image_path=image_path,
-            image_bytes=raw_bytes,
-        )
-        if ab_title_variants:
-            print(f"  A/B title variants: {ab_title_variants}")
+    # A/B title variants are generated per base title (see the loop below);
+    # product types that share a base title share one generation.
+    ab_titles_by_base: dict[str, list[str]] = {}
 
     results = []
 
     for pt in product_types:
         blueprint = PRODUCTS[pt]
-        product_title = title or f"{blueprint.name} - Custom Design"
+        seo_meta = seo_by_type.get(pt)
+        # Explicit title/description/tags always win over generated ones.
+        seo_title = seo_meta.title if seo_meta else ""
+        seo_description = seo_meta.description if seo_meta else ""
+        seo_tags = seo_meta.tags if seo_meta else None
+        product_title = title or seo_title or f"{blueprint.name} - Custom Design"
         product_price = price_cents or blueprint.default_price
 
+        # A/B title variants: alternative titles for split testing
+        ab_title_variants: list[str] = []
+        if ab_titles >= 2 and use_seo:
+            ab_base = title or seo_title
+            if ab_base not in ab_titles_by_base:
+                ab_titles_by_base[ab_base] = _generate_ab_titles(
+                    base_title=ab_base,
+                    hint=seo_hint,
+                    count=ab_titles,
+                    image_path=image_path,
+                    image_bytes=raw_bytes,
+                )
+                if ab_titles_by_base[ab_base]:
+                    print(
+                        f"  A/B title variants: {ab_titles_by_base[ab_base]}"
+                    )
+            ab_title_variants = ab_titles_by_base[ab_base]
+
         # Build a rich description: user/SEO text on top, then product details
-        base_desc = description or blueprint.description
+        base_desc = description or seo_description or blueprint.description
         if blueprint.rich_details_html:
             product_desc = f"<p>{base_desc}</p>\n{blueprint.rich_details_html}"
         else:
@@ -223,7 +235,7 @@ def publish_design(
 
         # Merge SEO/user tags with product defaults to always fill 13 slots.
         # Priority: user/SEO tags first, then product-specific defaults.
-        product_tags = _merge_tags(tags, blueprint.default_tags)
+        product_tags = _merge_tags(tags or seo_tags, blueprint.default_tags)
 
         print(f"\n  Creating product: {blueprint.name}")
 

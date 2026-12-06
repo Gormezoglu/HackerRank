@@ -61,8 +61,14 @@ def generate_seo(
     product_types: Optional[list[str]] = None,
     api_key: str = "",
     model: str = DEFAULT_MODEL,
+    filename: str = "",
 ) -> SEOMetadata:
     """Generate SEO metadata for an image.
+
+    The result is ONE set of metadata. When several product types are
+    passed, their category keywords are combined into that single result;
+    to get separate, product-specific metadata for each listing use
+    :func:`generate_seo_per_product` instead.
 
     Args:
         image_path: Local image path.
@@ -71,10 +77,75 @@ def generate_seo(
         product_types: Products the design targets (shapes wording).
         api_key: Anthropic API key (falls back to ANTHROPIC_API_KEY env var).
         model: Claude model identifier.
+        filename: Original file name of the design. Used by the heuristic
+            when ``image_path`` is not available (in-memory uploads,
+            preprocessed images).
 
     Returns:
         SEOMetadata with title, tags, description, and source.
     """
+    return _generate(
+        image_path=image_path,
+        image_bytes=image_bytes,
+        hint=hint,
+        product_types=product_types or [],
+        api_key=api_key,
+        model=model,
+        filename=filename,
+    )
+
+
+def generate_seo_per_product(
+    image_path: Optional[str] = None,
+    image_bytes: Optional[bytes] = None,
+    hint: str = "",
+    product_types: Optional[list[str]] = None,
+    api_key: str = "",
+    model: str = DEFAULT_MODEL,
+    filename: str = "",
+) -> dict[str, SEOMetadata]:
+    """Generate separate SEO metadata for every product type of one design.
+
+    The design-specific part (keywords from the file name / hint, or from
+    Claude when a key is configured) is derived once and reused; each
+    product type then gets its own title and tags that mention only that
+    product type. Takes the same arguments as :func:`generate_seo`.
+
+    Returns:
+        Dict mapping each product type to its SEOMetadata, in input order.
+    """
+    types = _dedupe(list(product_types or []))
+    if not types:
+        return {}
+
+    single = len(types) == 1
+    # A single product type is generated exactly as generate_seo does it.
+    # For several, the design is described once without naming a product.
+    design = _generate(
+        image_path=image_path,
+        image_bytes=image_bytes,
+        hint=hint,
+        product_types=types if single else [],
+        api_key=api_key,
+        model=model,
+        filename=filename,
+        design_only=not single,
+    )
+    if single and design.source == "claude":
+        return {types[0]: design}
+    return {pt: _specialise_for_product(design, pt) for pt in types}
+
+
+def _generate(
+    image_path: Optional[str],
+    image_bytes: Optional[bytes],
+    hint: str,
+    product_types: list[str],
+    api_key: str,
+    model: str,
+    filename: str,
+    design_only: bool = False,
+) -> SEOMetadata:
     key = api_key or os.getenv("ANTHROPIC_API_KEY", "")
     if key:
         try:
@@ -84,7 +155,8 @@ def generate_seo(
                 image_path=image_path,
                 image_bytes=image_bytes,
                 hint=hint,
-                product_types=product_types or [],
+                product_types=product_types,
+                design_only=design_only,
             )
             return _enforce_etsy_limits(meta)
         except Exception as exc:  # noqa: BLE001
@@ -94,9 +166,55 @@ def generate_seo(
 
     return _enforce_etsy_limits(
         _generate_heuristic(
-            image_path=image_path, hint=hint, product_types=product_types or []
+            image_path=image_path,
+            hint=hint,
+            product_types=product_types,
+            filename=filename,
         )
     )
+
+
+def _specialise_for_product(design: SEOMetadata, product_type: str) -> SEOMetadata:
+    """Turn design-level metadata into the metadata of one product type.
+
+    Adds only this product type's category keywords to the title and tags.
+    When the tag list is already full, the last design tags give way so the
+    listing always keeps its own category tags.
+    """
+    category_tags = _PRODUCT_CATEGORY_TAGS.get(product_type, [])
+
+    title = _append_title_keywords(design.title, category_tags)
+
+    tags = _dedupe(list(design.tags) + category_tags)
+    if len(tags) > ETSY_MAX_TAGS:
+        category_keys = {t.lower() for t in category_tags}
+        design_tags = [
+            t for t in _dedupe(list(design.tags)) if t.lower() not in category_keys
+        ]
+        keep = max(ETSY_MAX_TAGS - len(category_tags), 0)
+        tags = design_tags[:keep] + category_tags
+
+    return _enforce_etsy_limits(
+        SEOMetadata(
+            title=title,
+            tags=tags,
+            description=design.description,
+            source=design.source,
+        )
+    )
+
+
+def _append_title_keywords(title: str, category_tags: list[str]) -> str:
+    """Append category keywords to a title while it stays within the limit."""
+    if len(title) < 100:
+        extras = [t.title() for t in category_tags if t.lower() not in title.lower()]
+        for extra in extras:
+            candidate = f"{title}, {extra}"
+            if len(candidate) <= ETSY_TITLE_LIMIT:
+                title = candidate
+            else:
+                break
+    return title
 
 
 # ── Claude path ──────────────────────────────────────────────────────
@@ -108,6 +226,7 @@ def _generate_via_claude(
     image_bytes: Optional[bytes],
     hint: str,
     product_types: list[str],
+    design_only: bool = False,
 ) -> SEOMetadata:
     try:
         from anthropic import Anthropic
@@ -126,6 +245,14 @@ def _generate_via_claude(
         if hint or products_str
         else "Return JSON only."
     )
+    if design_only:
+        # The same metadata is reused for several product types; the
+        # product-specific keywords are added per listing afterwards.
+        user_text = (
+            "Describe the design itself. It is sold on several different "
+            "products, so do not name any product type (shirt, mug, poster, "
+            "...) in the title, tags or description.\n" + user_text
+        )
 
     client = Anthropic(api_key=key)
     resp = client.messages.create(
@@ -219,10 +346,9 @@ def _parse_json_blob(text: str) -> dict:
 
 # ── Heuristic fallback ───────────────────────────────────────────────
 
-# Multiple category tags per product type. The SEO metadata is generated
-# once and reused across every product in a multi-product publish, so we
-# add category tags per selected product rather than naming a single
-# product in the title.
+# Multiple category tags per product type. generate_seo_per_product adds
+# only the listing's own product type; generate_seo combines the category
+# tags of every product type it is given into its single result.
 _PRODUCT_CATEGORY_TAGS: dict[str, list[str]] = {
     "tshirt":     ["graphic tee", "cotton shirt", "unisex shirt"],
     "hoodie":     ["graphic hoodie", "pullover hoodie", "cozy hoodie"],
@@ -245,9 +371,17 @@ _UNIVERSAL_TAGS: list[str] = [
 
 
 def _generate_heuristic(
-    image_path: Optional[str], hint: str, product_types: list[str]
+    image_path: Optional[str],
+    hint: str,
+    product_types: list[str],
+    filename: str = "",
 ) -> SEOMetadata:
-    stem = Path(image_path).stem if image_path else "design"
+    if image_path:
+        stem = Path(image_path).stem
+    elif filename:
+        stem = Path(filename).stem
+    else:
+        stem = "design"
     # Split on non-alphanumeric, drop empties
     words = [w for w in re.split(r"[^a-zA-Z0-9]+", stem) if w]
     base_phrase = " ".join(words).strip().title() or "Custom Design"
@@ -317,16 +451,8 @@ def _generate_heuristic(
     )[:ETSY_MAX_TAGS]
 
     # Keyword-rich Etsy title — no filler, every word earns its place.
-    title = base_phrase
-    if len(title) < 100:
-        # Append first few category tags as extra keywords
-        extras = [t.title() for t in category_tags if t.lower() not in title.lower()]
-        for extra in extras:
-            candidate = f"{title}, {extra}"
-            if len(candidate) <= ETSY_TITLE_LIMIT:
-                title = candidate
-            else:
-                break
+    # Append first few category tags as extra keywords
+    title = _append_title_keywords(base_phrase, category_tags)
 
     # Concise, benefit-led description under 800 chars to leave room
     # for the rich HTML product details appended by the publisher.

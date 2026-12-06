@@ -55,10 +55,13 @@ def fake(monkeypatch):
     pub = FakePublisher()
     monkeypatch.setattr(batch, "publish_design", pub)
     monkeypatch.setattr(
-        batch, "generate_seo",
-        lambda **kw: SEOMetadata(
-            title="T", tags=["a"], description="d", source="heuristic"
-        ),
+        batch, "generate_seo_per_product",
+        lambda **kw: {
+            pt: SEOMetadata(
+                title="T", tags=["a"], description="d", source="heuristic"
+            )
+            for pt in kw["product_types"]
+        },
     )
     return pub
 
@@ -88,6 +91,24 @@ class TestDryRun:
         run(folder, dry_run=True)
         assert not (folder / batch.MANIFEST_NAME).exists()
         assert fake.calls == []
+
+    def test_dry_run_previews_seo_per_product_type(
+        self, folder, monkeypatch, capsys
+    ):
+        # Real (heuristic) SEO: the preview must show what a real run uses,
+        # i.e. one title/tag set per product type, not one mixed set.
+        monkeypatch.setattr(batch, "publish_design", FakePublisher())
+        run(folder, product_types=["tshirt", "poster"], dry_run=True)
+        out = capsys.readouterr().out
+        titles = [
+            line.split("title:", 1)[1].strip()
+            for line in out.splitlines() if "title:" in line
+        ]
+        assert len(titles) == 4  # 2 images x 2 product types
+        tee, poster = titles[0], titles[1]
+        assert "Graphic Tee" in tee and "Wall Art Print" not in tee
+        assert "Wall Art Print" in poster and "Graphic Tee" not in poster
+        assert "SEO for tshirt" in out and "SEO for poster" in out
 
     def test_real_run_after_dry_run_processes_every_image(self, folder, fake):
         run(folder, dry_run=True)

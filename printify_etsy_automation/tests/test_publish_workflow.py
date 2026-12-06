@@ -227,3 +227,132 @@ class TestTracking:
         _publish(image, product_types=TYPES[:1], collection="C")
         reg = registry.load_registry(_isolated_tracking_registry)
         assert reg["prod1"]["collection"] == "C"
+
+
+# ── Fix D: SEO text per product type ─────────────────────────────────
+
+SEO_TYPES = ["tshirt", "mug", "poster"]
+OWN_WORDS = {
+    "tshirt": ("Graphic Tee", "graphic tee"),
+    "mug": ("Coffee Mug", "coffee mug"),
+    "poster": ("Wall Art Print", "wall art print"),
+}
+
+
+@pytest.fixture
+def wolf_image(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "sunset_wolf.png"
+    Image.new("RGBA", (50, 50), (255, 0, 0, 255)).save(path)
+    return path
+
+
+class TestSeoPerProduct:
+    def _check(self, client, results):
+        assert [r["product_type"] for r in results] == SEO_TYPES
+        assert [pid for pid, _ in client.tag_updates] == [
+            r["product_id"] for r in results
+        ]
+        for pt, created, (_, tags), result in zip(
+            SEO_TYPES, client.created, client.tag_updates, results
+        ):
+            title_word, tag = OWN_WORDS[pt]
+            assert created["title"].startswith("Sunset Wolf")
+            assert title_word in created["title"]
+            assert len(created["title"]) <= 140
+            assert tag in tags
+            assert created["tags"] == tags
+            assert len(tags) <= 13 and all(len(t) <= 20 for t in tags)
+            for other in SEO_TYPES:
+                if other == pt:
+                    continue
+                other_title, other_tag = OWN_WORDS[other]
+                assert other_title not in created["title"]
+                assert other_tag not in tags
+                assert other_title not in created["description"]
+            assert result["title"] == created["title"]
+            assert result["seo"]["title"] == created["title"]
+
+    def test_each_listing_gets_only_its_own_keywords(self, wolf_image, use_client):
+        client = use_client()
+        results = publisher.publish_design(
+            image_path=str(wolf_image), product_types=SEO_TYPES, use_seo=True
+        )
+        self._check(client, results)
+
+    def test_design_seo_is_generated_once(self, wolf_image, use_client, monkeypatch):
+        use_client()
+        calls = []
+        real = publisher.generate_seo_per_product
+        monkeypatch.setattr(
+            publisher, "generate_seo_per_product",
+            lambda **kw: calls.append(kw) or real(**kw),
+        )
+        publisher.publish_design(
+            image_path=str(wolf_image), product_types=SEO_TYPES, use_seo=True
+        )
+        assert len(calls) == 1
+        assert calls[0]["product_types"] == SEO_TYPES
+
+    def test_web_upload_bytes_use_original_filename(self, wolf_image, use_client):
+        client = use_client()
+        results = publisher.publish_design(
+            image_bytes=(wolf_image.read_bytes(), "sunset_wolf.png"),
+            product_types=SEO_TYPES, use_seo=True,
+        )
+        self._check(client, results)
+
+    def test_preprocessed_image_uses_original_filename(
+        self, wolf_image, use_client, monkeypatch
+    ):
+        client = use_client()
+        monkeypatch.setattr(
+            publisher, "preprocess_image",
+            lambda **kw: (wolf_image.read_bytes(), "processed.png"),
+        )
+        results = publisher.publish_design(
+            image_path=str(wolf_image), product_types=SEO_TYPES, use_seo=True,
+            auto_crop=True,
+        )
+        self._check(client, results)
+
+    def test_explicit_title_and_tags_still_win(self, wolf_image, use_client):
+        client = use_client()
+        publisher.publish_design(
+            image_path=str(wolf_image), product_types=SEO_TYPES, use_seo=True,
+            title="My Title", tags=["mine"],
+        )
+        assert [c["title"] for c in client.created] == ["My Title"] * 3
+        assert all(c["tags"][0] == "mine" for c in client.created)
+        # the description is the only generated part
+        assert all("Sunset Wolf" in c["description"] for c in client.created)
+
+    def test_ab_titles_are_built_from_each_products_own_title(
+        self, wolf_image, use_client
+    ):
+        client = use_client()
+        results = publisher.publish_design(
+            image_path=str(wolf_image), product_types=["mug", "poster"],
+            use_seo=True, ab_titles=2,
+        )
+        assert [r["ab_variant"] for r in results] == ["A", "B", "A", "B"]
+        titles = [c["title"] for c in client.created]
+        assert all("Coffee Mug" in t and "Wall Art" not in t for t in titles[:2])
+        assert all("Wall Art Print" in t and "Mug" not in t for t in titles[2:])
+
+    def test_ab_titles_generated_once_for_a_shared_title(
+        self, wolf_image, use_client, monkeypatch
+    ):
+        use_client()
+        calls = []
+        real = publisher._generate_ab_titles
+        monkeypatch.setattr(
+            publisher, "_generate_ab_titles",
+            lambda **kw: calls.append(kw) or real(**kw),
+        )
+        publisher.publish_design(
+            image_path=str(wolf_image), product_types=SEO_TYPES, use_seo=True,
+            ab_titles=2, title="My Title",
+        )
+        assert len(calls) == 1
