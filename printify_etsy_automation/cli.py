@@ -172,6 +172,9 @@ def cmd_bulk_edit(args):
     price_cents = (
         _price_cents_or_exit(args.price) if args.price is not None else None
     )
+    if price_cents == 0:
+        print("Error: --price must be greater than 0 for bulk-edit.", file=sys.stderr)
+        sys.exit(1)
 
     print(f"\n{'='*50}")
     print(f"  Bulk Edit — {len(product_ids)} products")

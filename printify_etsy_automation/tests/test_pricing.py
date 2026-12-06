@@ -122,6 +122,16 @@ class TestCliBulkEdit:
         assert len(captured.err.strip().splitlines()) == 1
         assert fake.updates == [] and fake.fetched == []
 
+    def test_zero_price_is_rejected_before_touching_any_product(
+        self, monkeypatch
+    ):
+        fake = FakeClient()
+        monkeypatch.setattr(cli, "PrintifyClient", lambda: fake)
+        with pytest.raises(SystemExit) as exc:
+            cli.cmd_bulk_edit(self._args(0.0))
+        assert exc.value.code not in (0, None)
+        assert fake.updates == [] and fake.fetched == []
+
 
 class TestWebPrice:
     def _post(self, monkeypatch, data):

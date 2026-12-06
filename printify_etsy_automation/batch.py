@@ -234,7 +234,7 @@ def batch_publish(
             f"already exists but is incomplete "
             f"({(recorded.get(pt) or {}).get('error', 'unknown error')}); "
             f"not recreated to avoid a duplicate — finish it in Printify "
-            f"or rerun with --force"
+            f"(set tags / publish it there)"
             for pt in blocked
         ]
 
