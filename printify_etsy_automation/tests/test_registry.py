@@ -97,7 +97,10 @@ def test_config_default_path_and_env_override(monkeypatch, tmp_path):
 
         default_name = Path(config.TRACKING_REGISTRY_PATH).name
         gitignore = (repo_root / ".gitignore").read_text(encoding="utf-8")
-        assert default_name in gitignore.splitlines()
+        # The registry is committed (cloud sessions start from a fresh
+        # clone); only its lock file is ignored.
+        assert default_name not in gitignore.splitlines()
+        assert f"{default_name}.lock" in gitignore.splitlines()
 
         override = str(tmp_path / "custom.json")
         monkeypatch.setenv("PRINTIFY_TRACKING_REGISTRY", override)

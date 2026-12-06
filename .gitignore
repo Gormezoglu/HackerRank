@@ -10,6 +10,7 @@ __pycache__/
 .venv/
 venv/
 
-# Printify tracking registry (local data, see printify_etsy_automation/registry.py)
-printify_tracking_registry.json
+# Printify tracking registry: the registry itself is committed (cloud sessions
+# start from a fresh clone, so an ignored file would be lost); only its lock
+# file is ignored. See printify_etsy_automation/registry.py.
 printify_tracking_registry.json.lock
