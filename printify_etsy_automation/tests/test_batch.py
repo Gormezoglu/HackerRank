@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from printify_etsy_automation import batch
+from printify_etsy_automation import batch, publisher
 from printify_etsy_automation.seo import SEOMetadata
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +19,7 @@ class FakePublisher:
         self.calls = []          # (image name, product_types)
         self.fail_create = set()  # product types that fail before creation
         self.fail_publish = set()  # product types created, then failing
+        self.fail_tags = set()    # product types created, tag update failing
         self.raise_for = set()    # image names that raise outright
         self._n = 0
 
@@ -37,6 +38,13 @@ class FakePublisher:
                 continue
             self._n += 1
             pid = f"prod{self._n}"
+            if pt in self.fail_tags:
+                results.append({
+                    "product_type": pt, "status": "error", "step": "tags",
+                    "product_id": pid, "message": "tags boom",
+                    "tags": [f"{pt}-tag-1", f"{pt}-tag-2"],
+                })
+                continue
             if pt in self.fail_publish:
                 results.append({
                     "product_type": pt, "status": "error", "step": "publish",
@@ -188,7 +196,9 @@ class TestPartialResume:
         run(folder, product_types=["tshirt", "mug"])
         assert fake.calls == [("a.png", ["mug"]), ("b.png", ["mug"])]
 
-    def test_created_but_unpublished_product_is_not_recreated(self, folder, fake):
+    def test_created_but_unpublished_product_is_not_recreated(
+        self, folder, fake, client
+    ):
         fake.fail_publish = {"mug"}
         run(folder, product_types=["tshirt", "mug"])
         entry = manifest_of(folder)["processed"]["a.png"]
@@ -201,9 +211,14 @@ class TestPartialResume:
         summary = run(folder, product_types=["tshirt", "mug"])
 
         assert fake.calls == []  # no duplicate product
-        assert summary["processed"] == [] and summary["skipped"] == []
-        assert [f["file"] for f in summary["failed"]] == ["a.png", "b.png"]
-        assert mug_id in summary["failed"][0]["error"]
+        # Tags were set and this run has no --publish: done, as a draft.
+        assert client.log == []
+        assert summary["processed"] == ["a.png", "b.png"]
+        assert summary["failed"] == [] and summary["skipped"] == []
+        entry = manifest_of(folder)["processed"]["a.png"]
+        assert entry["products"]["mug"] == {
+            "status": "done", "product_ids": [mug_id],
+        }
 
     def test_exception_keeps_existing_entry(self, folder, fake):
         fake.fail_create = {"mug"}
@@ -227,6 +242,433 @@ class TestPartialResume:
         fake.calls.clear()
         run(folder, force=True)
         assert fake.calls == [("a.png", ["tshirt"]), ("b.png", ["tshirt"])]
+
+
+# ── (2b) finishing incomplete products on a later run ────────────────
+
+class FakeFinishClient:
+    """Stand-in for PrintifyClient: only the calls finishing may make."""
+
+    def __init__(self):
+        self.log = []               # ("tags", id, tags) / ("publish", id)
+        self.fail_tags = set()      # product ids whose tag update raises
+        self.fail_publish = set()   # product ids whose publish raises
+
+    def update_product(self, product_id, **fields):
+        if product_id in self.fail_tags:
+            raise RuntimeError("tags boom again")
+        assert list(fields) == ["tags"]
+        self.log.append(("tags", product_id, fields["tags"]))
+        return {}
+
+    def publish_product(self, product_id):
+        if product_id in self.fail_publish:
+            raise RuntimeError("publish boom again")
+        self.log.append(("publish", product_id))
+        return {"status": "publishing", "product_id": product_id}
+
+    def __getattr__(self, name):  # create/upload/...: finishing must not
+        raise AssertionError(f"unexpected client call: {name}")
+
+
+@pytest.fixture
+def client(monkeypatch):
+    c = FakeFinishClient()
+    monkeypatch.setattr(publisher, "PrintifyClient", lambda **kw: c)
+    return c
+
+
+MUG_TAGS = ["mug-tag-1", "mug-tag-2"]
+
+
+class TestFinishIncomplete:
+    TYPES = ["tshirt", "mug"]
+
+    def _first_run(self, folder, fake, step, **kwargs):
+        """tshirt done, mug created (prod2 / prod4) but failing at step."""
+        setattr(fake, f"fail_{step}", {"mug"})
+        run(folder, product_types=self.TYPES, **kwargs)
+        setattr(fake, f"fail_{step}", set())
+        fake.calls.clear()
+
+    def test_manifest_records_step_tags_and_product_id(self, folder, fake):
+        self._first_run(folder, fake, "tags")
+        mug = manifest_of(folder)["processed"]["a.png"]["products"]["mug"]
+        assert mug["status"] == "incomplete"
+        assert mug["product_ids"] == ["prod2"]
+        assert mug["pending"] == [{
+            "product_id": "prod2", "step": "tags", "tags": MUG_TAGS,
+            "error": "tags boom",
+        }]
+
+    def test_manifest_records_publish_step(self, folder, fake):
+        self._first_run(folder, fake, "publish", auto_publish=True)
+        mug = manifest_of(folder)["processed"]["b.png"]["products"]["mug"]
+        assert mug["pending"] == [{
+            "product_id": "prod4", "step": "publish", "tags": None,
+            "error": "publish boom",
+        }]
+
+    def test_tag_failure_is_finished_as_draft_without_publish(
+        self, folder, fake, client
+    ):
+        self._first_run(folder, fake, "tags")
+        summary = run(folder, product_types=self.TYPES)
+
+        assert fake.calls == []  # nothing created again
+        assert client.log == [
+            ("tags", "prod2", MUG_TAGS), ("tags", "prod4", MUG_TAGS),
+        ]
+        assert summary["processed"] == ["a.png", "b.png"]
+        assert summary["failed"] == [] and summary["incomplete"] == []
+        assert [(f["file"], f["product_type"], f["product_id"])
+                for f in summary["finished"]] == [
+            ("a.png", "mug", "prod2"), ("b.png", "mug", "prod4"),
+        ]
+        entry = manifest_of(folder)["processed"]["a.png"]
+        assert entry["products"]["mug"] == {
+            "status": "done", "product_ids": ["prod2"],
+        }
+        assert entry["product_ids"] == ["prod1", "prod2"]
+        # the stale error row is replaced by the finished state
+        row = [r for r in entry["results"] if r["product_type"] == "mug"]
+        assert row == [
+            {"product_type": "mug", "status": "created", "product_id": "prod2"}
+        ]
+
+        # a third run has nothing left to do
+        client.log.clear()
+        summary = run(folder, product_types=self.TYPES, auto_publish=True)
+        assert client.log == [] and fake.calls == []
+        assert summary["skipped"] == ["a.png", "b.png"]
+
+    def test_tag_failure_is_tagged_then_published_with_publish(
+        self, folder, fake, client
+    ):
+        self._first_run(folder, fake, "tags", auto_publish=True)
+        summary = run(folder, product_types=self.TYPES, auto_publish=True)
+
+        assert fake.calls == []
+        assert client.log == [
+            ("tags", "prod2", MUG_TAGS), ("publish", "prod2"),
+            ("tags", "prod4", MUG_TAGS), ("publish", "prod4"),
+        ]
+        assert summary["processed"] == ["a.png", "b.png"]
+        entry = manifest_of(folder)["processed"]["a.png"]
+        assert entry["products"]["mug"] == {
+            "status": "done", "product_ids": ["prod2"],
+        }
+        row = [r for r in entry["results"] if r["product_type"] == "mug"]
+        assert row[0]["status"] == "publishing"
+
+    def test_publish_failure_is_published_only_when_asked(
+        self, folder, fake, client
+    ):
+        self._first_run(folder, fake, "publish", auto_publish=True)
+        summary = run(folder, product_types=self.TYPES, auto_publish=True)
+
+        assert fake.calls == []
+        assert client.log == [("publish", "prod2"), ("publish", "prod4")]
+        assert summary["processed"] == ["a.png", "b.png"]
+        mug = manifest_of(folder)["processed"]["b.png"]["products"]["mug"]
+        assert mug == {"status": "done", "product_ids": ["prod4"]}
+
+    def test_publish_failure_without_publish_is_a_done_draft(
+        self, folder, fake, client
+    ):
+        self._first_run(folder, fake, "publish", auto_publish=True)
+        summary = run(folder, product_types=self.TYPES)  # no --publish
+
+        assert fake.calls == [] and client.log == []
+        assert summary["processed"] == ["a.png", "b.png"]
+        mug = manifest_of(folder)["processed"]["a.png"]["products"]["mug"]
+        assert mug == {"status": "done", "product_ids": ["prod2"]}
+
+    def test_failing_again_stays_incomplete_with_same_data(
+        self, folder, fake, client
+    ):
+        self._first_run(folder, fake, "tags")
+        client.fail_tags = {"prod2"}
+        summary = run(folder, product_types=self.TYPES)
+
+        assert fake.calls == []
+        assert client.log == [("tags", "prod4", MUG_TAGS)]
+        assert summary["processed"] == ["b.png"]
+        assert [f["file"] for f in summary["failed"]] == ["a.png"]
+        assert "prod2" in summary["failed"][0]["error"]
+        assert [(f["file"], f["product_id"]) for f in summary["incomplete"]] == [
+            ("a.png", "prod2"),
+        ]
+        entry = manifest_of(folder)["processed"]["a.png"]
+        mug = entry["products"]["mug"]
+        assert mug["status"] == "incomplete"
+        assert mug["product_ids"] == ["prod2"]
+        assert "tags boom again" in mug["error"]
+        assert len(mug["pending"]) == 1
+        item = mug["pending"][0]
+        assert (item["product_id"], item["step"], item["tags"]) == (
+            "prod2", "tags", MUG_TAGS,
+        )
+        assert "tags boom again" in item["error"]
+        assert entry["product_ids"] == ["prod1", "prod2"]
+
+        # the next run tries again, and now succeeds
+        client.fail_tags = set()
+        client.log.clear()
+        summary = run(folder, product_types=self.TYPES)
+        assert fake.calls == []
+        assert client.log == [("tags", "prod2", MUG_TAGS)]
+        assert summary["processed"] == ["a.png"]
+        assert summary["skipped"] == ["b.png"]
+        mug = manifest_of(folder)["processed"]["a.png"]["products"]["mug"]
+        assert mug == {"status": "done", "product_ids": ["prod2"]}
+
+    def test_tags_set_but_publish_fails_only_publishes_next_time(
+        self, folder, fake, client
+    ):
+        self._first_run(folder, fake, "tags", auto_publish=True)
+        client.fail_publish = {"prod2"}
+        run(folder, product_types=self.TYPES, auto_publish=True)
+
+        item = manifest_of(folder)["processed"]["a.png"]["products"]["mug"][
+            "pending"][0]
+        assert item["step"] == "publish"  # tags went through this time
+        assert item["tags"] == MUG_TAGS and item["product_id"] == "prod2"
+        assert "publish boom again" in item["error"]
+
+        client.fail_publish = set()
+        client.log.clear()
+        summary = run(folder, product_types=self.TYPES, auto_publish=True)
+        assert client.log == [("publish", "prod2")]
+        assert summary["processed"] == ["a.png"]
+        assert fake.calls == []
+
+    def test_ab_products_are_tracked_and_finished_per_product(
+        self, folder, client, monkeypatch
+    ):
+        # Three A/B products of one type: one fine, two failing differently.
+        def ab_publisher(image_path, product_types, **kw):
+            return [
+                {"product_type": "mug", "status": "publishing",
+                 "product_id": "pA", "ab_variant": "A"},
+                {"product_type": "mug", "status": "error", "step": "tags",
+                 "product_id": "pB", "ab_variant": "B", "message": "tags boom",
+                 "tags": ["x", "y"]},
+                {"product_type": "mug", "status": "error", "step": "publish",
+                 "product_id": "pC", "ab_variant": "C",
+                 "message": "publish boom", "tags": ["x", "y"]},
+            ]
+
+        (folder / "b.png").unlink()
+        monkeypatch.setattr(batch, "publish_design", ab_publisher)
+        run(folder, product_types=["mug"], auto_publish=True)
+        mug = manifest_of(folder)["processed"]["a.png"]["products"]["mug"]
+        assert mug["product_ids"] == ["pA", "pB", "pC"]
+        assert [(p["product_id"], p["step"]) for p in mug["pending"]] == [
+            ("pB", "tags"), ("pC", "publish"),
+        ]
+
+        def no_create(*a, **kw):
+            raise AssertionError("must not create a second product")
+
+        monkeypatch.setattr(batch, "publish_design", no_create)
+        client.fail_publish = {"pC"}
+        summary = run(folder, product_types=["mug"], auto_publish=True)
+
+        assert client.log == [("tags", "pB", ["x", "y"]), ("publish", "pB")]
+        assert [f["product_id"] for f in summary["finished"]] == ["pB"]
+        assert [f["product_id"] for f in summary["incomplete"]] == ["pC"]
+        assert [f["file"] for f in summary["failed"]] == ["a.png"]
+        entry = manifest_of(folder)["processed"]["a.png"]
+        mug = entry["products"]["mug"]
+        assert mug["status"] == "incomplete"
+        assert mug["product_ids"] == ["pA", "pB", "pC"]
+        assert [p["product_id"] for p in mug["pending"]] == ["pC"]
+        assert [r["status"] for r in entry["results"]] == [
+            "publishing", "publishing", "error",
+        ]
+
+        client.fail_publish = set()
+        client.log.clear()
+        summary = run(folder, product_types=["mug"], auto_publish=True)
+        assert client.log == [("publish", "pC")]
+        assert summary["processed"] == ["a.png"]
+        mug = manifest_of(folder)["processed"]["a.png"]["products"]["mug"]
+        assert mug == {"status": "done", "product_ids": ["pA", "pB", "pC"]}
+
+    def test_finishes_incomplete_and_creates_missing_in_one_run(
+        self, folder, fake, client
+    ):
+        fake.fail_tags = {"mug"}
+        fake.fail_create = {"poster"}
+        run(folder, product_types=["mug", "poster"])
+        fake.fail_tags, fake.fail_create = set(), set()
+        fake.calls.clear()
+
+        summary = run(folder, product_types=["mug", "poster"])
+
+        assert fake.calls == [("a.png", ["poster"]), ("b.png", ["poster"])]
+        assert [c[1] for c in client.log] == ["prod1", "prod2"]
+        assert summary["processed"] == ["a.png", "b.png"]
+        entry = manifest_of(folder)["processed"]["a.png"]
+        assert entry["products"]["mug"] == {
+            "status": "done", "product_ids": ["prod1"],
+        }
+        assert entry["products"]["poster"]["status"] == "done"
+        assert sorted(r["status"] for r in entry["results"]) == [
+            "created", "created",
+        ]
+
+    def test_finish_is_saved_even_if_creation_then_raises(
+        self, folder, fake, client
+    ):
+        fake.fail_tags = {"mug"}
+        fake.fail_create = {"poster"}
+        run(folder, product_types=["mug", "poster"])
+        fake.fail_tags, fake.fail_create = set(), set()
+        fake.raise_for = {"a.png"}
+
+        run(folder, product_types=["mug", "poster"])
+
+        entry = manifest_of(folder)["processed"]["a.png"]
+        assert entry["products"]["mug"]["status"] == "done"
+        assert entry["products"]["poster"]["status"] == "failed"
+
+    def test_dry_run_finishes_nothing_and_says_what_it_would_do(
+        self, folder, fake, client, capsys
+    ):
+        self._first_run(folder, fake, "tags")
+        path = folder / batch.MANIFEST_NAME
+        before = path.read_bytes()
+        capsys.readouterr()
+
+        summary = run(
+            folder, product_types=self.TYPES, dry_run=True, auto_publish=True
+        )
+
+        assert client.log == [] and fake.calls == []
+        assert path.read_bytes() == before
+        assert summary["finished"] == []
+        assert [(f["file"], f["product_id"]) for f in summary["would_finish"]] == [
+            ("a.png", "prod2"), ("b.png", "prod4"),
+        ]
+        out = capsys.readouterr().out
+        assert "[dry-run] would finish mug product prod2: set tags and publish" in out
+        assert "Would finish: 2" in out
+        assert "FINISHED" not in out
+
+    def test_force_recreates_instead_of_finishing(self, folder, fake, client):
+        # --force keeps its meaning: ignore the manifest, process again.
+        self._first_run(folder, fake, "tags")
+        summary = run(folder, product_types=self.TYPES, force=True)
+        assert client.log == []
+        assert fake.calls == [("a.png", self.TYPES), ("b.png", self.TYPES)]
+        assert summary["finished"] == []
+
+    def test_output_says_what_was_finished_and_what_is_still_incomplete(
+        self, folder, fake, client, capsys
+    ):
+        self._first_run(folder, fake, "tags", auto_publish=True)
+        client.fail_tags = {"prod4"}
+        capsys.readouterr()
+        run(folder, product_types=self.TYPES, auto_publish=True)
+        out = capsys.readouterr().out
+
+        assert "a.png — finishing incomplete products" in out
+        assert "✓ FINISHED mug: product prod2 — tags set and published" in out
+        assert "✗ STILL INCOMPLETE mug: product prod4 is still incomplete" in out
+        assert "tags boom again" in out
+        summary_text = out.split("Summary", 1)[1]
+        assert "Finished:  1" in summary_text
+        assert "a.png: mug product prod2 — tags set and published" in summary_text
+        assert "Still incomplete: 1" in summary_text
+        assert "b.png: mug product prod4" in summary_text
+
+
+class TestFinishEntriesWithoutStoredTags:
+    """Incomplete entries written before ``pending`` (and tags) were stored."""
+
+    def _write(self, folder, step):
+        entry = {
+            "timestamp": 1.0, "hint": "", "product_ids": ["old1"],
+            "results": [{
+                "product_type": "mug", "title": "t", "status": "error",
+                "product_id": "old1", "mockups": [], "step": step,
+                "message": f"Product was created but {step} failed: boom",
+                "seo": {"title": "t", "tags": ["s1"], "description": "d"},
+            }],
+            "products": {"mug": {
+                "status": "incomplete", "product_ids": ["old1"],
+                "error": f"Product was created but {step} failed: boom",
+            }},
+        }
+        path = folder / batch.MANIFEST_NAME
+        path.write_text(
+            json.dumps({"processed": {"a.png": entry, "b.png": entry}}),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_publish_failure_is_finished_without_tags(self, folder, fake, client):
+        self._write(folder, "publish")
+        summary = run(folder, product_types=["mug"], auto_publish=True)
+
+        assert fake.calls == []
+        assert client.log == [("publish", "old1"), ("publish", "old1")]
+        assert summary["processed"] == ["a.png", "b.png"]
+        entry = manifest_of(folder)["processed"]["a.png"]
+        assert entry["products"]["mug"] == {
+            "status": "done", "product_ids": ["old1"],
+        }
+        assert entry["results"][0]["status"] == "publishing"
+
+    def test_tag_failure_still_needs_attention(
+        self, folder, fake, client, capsys
+    ):
+        path = self._write(folder, "tags")
+        before = path.read_bytes()
+        summary = run(folder, product_types=["mug"], auto_publish=True)
+
+        assert fake.calls == [] and client.log == []  # no guessing of tags
+        assert path.read_bytes() == before
+        assert summary["processed"] == [] and summary["finished"] == []
+        assert [f["file"] for f in summary["failed"]] == ["a.png", "b.png"]
+        assert summary["failed"][0]["error"] == (
+            "mug: product old1 already exists but is incomplete "
+            "(Product was created but tags failed: boom); not recreated to "
+            "avoid a duplicate — finish it in Printify (set tags / publish "
+            "it there)"
+        )
+        assert [f["product_id"] for f in summary["incomplete"]] == ["old1", "old1"]
+        out = capsys.readouterr().out
+        assert "a.png — needs attention" in out
+        assert "Still incomplete: 2" in out
+
+    def test_entry_without_products_key_is_read_from_results(
+        self, folder, fake, client
+    ):
+        path = self._write(folder, "publish")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for entry in data["processed"].values():
+            del entry["products"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        summary = run(folder, product_types=["mug"], auto_publish=True)
+        assert client.log == [("publish", "old1"), ("publish", "old1")]
+        assert summary["processed"] == ["a.png", "b.png"]
+
+    def test_unknown_step_is_not_guessed(self, folder, fake, client):
+        path = self._write(folder, "publish")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for entry in data["processed"].values():
+            entry["results"] = []  # nothing says which step failed
+        path.write_text(json.dumps(data), encoding="utf-8")
+        before = path.read_bytes()
+
+        summary = run(folder, product_types=["mug"], auto_publish=True)
+        assert client.log == [] and fake.calls == []
+        assert path.read_bytes() == before
+        assert [f["file"] for f in summary["failed"]] == ["a.png", "b.png"]
 
 
 # ── (3) old-format manifests ─────────────────────────────────────────

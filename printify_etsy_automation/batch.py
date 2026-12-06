@@ -13,17 +13,27 @@ Manifest format (per image, under ``processed``)::
         "<product_type>": {
           "status": "done" | "failed" | "incomplete",
           "product_ids": [...],
-          "error": "..."            # only when not done
+          "error": "...",           # only when not done
+          "pending": [              # only when incomplete: one per product
+            {"product_id": "...", "step": "tags" | "publish",
+             "tags": [...], "error": "..."}
+          ]
         }
       }
     }
 
 ``done`` product types are never created again. ``failed`` ones (nothing
 was created) are retried on the next run. ``incomplete`` ones (a product
-exists but a later step such as tags/publish failed) are reported but not
-recreated, to avoid duplicate listings. Entries written before the
-``products`` key existed are read from their ``results`` list; an entry
-that records no product types at all counts as done for every type.
+exists but its tag update or publish step failed) are never recreated, to
+avoid duplicate listings; instead the next run finishes each ``pending``
+product in place: a failed ``tags`` step sets the stored tags and then
+publishes if the run asks for it, a failed ``publish`` step publishes if
+the run asks for it. A product that cannot be finished from what is stored
+(an incomplete entry written before ``pending`` existed whose tag step
+failed: its tags were not recorded) is only reported. Entries written
+before the ``products`` key existed are read from their ``results`` list;
+an entry that records no product types at all counts as done for every
+type.
 """
 
 from __future__ import annotations
@@ -33,7 +43,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .publisher import publish_design
+from .publisher import finish_product, publish_design
 from .registry import atomic_write_json
 from .seo import generate_seo_per_product
 
@@ -106,12 +116,115 @@ def _summarise_results(results: list[dict], product_types: list[str]) -> dict:
             status = "failed"
         record: dict = {"status": status, "product_ids": ids}
         if status != "done":
-            record["error"] = "; ".join(
-                str(r.get("message") or r.get("status") or "unknown error")
-                for r in errors
-            ) or "no result returned"
+            record["error"] = "; ".join(_row_error(r) for r in errors) or (
+                "no result returned"
+            )
+        if status == "incomplete":
+            record["pending"] = [
+                _pending_item(r) for r in errors if r.get("product_id")
+            ]
         summary[pt] = record
     return summary
+
+
+def _row_error(row: dict) -> str:
+    return str(row.get("message") or row.get("status") or "unknown error")
+
+
+def _pending_item(row: dict) -> dict:
+    """What is needed to finish the product of one failed result row."""
+    tags = row.get("tags")
+    return {
+        "product_id": row["product_id"],
+        "step": row.get("step"),
+        "tags": list(tags) if isinstance(tags, list) else None,
+        "error": _row_error(row),
+    }
+
+
+def pending_products(entry: dict, product_type: str, record: dict) -> list[dict]:
+    """Unfinished products of one incomplete product type.
+
+    Read from the record's ``pending`` list. Records written before that
+    list existed fall back to the entry's ``results`` rows, which hold the
+    failed step but no tags.
+    """
+    pending = record.get("pending")
+    if isinstance(pending, list):
+        return [
+            dict(item) for item in pending
+            if isinstance(item, dict) and item.get("product_id")
+        ]
+    results = entry.get("results")
+    rows = {
+        r["product_id"]: r
+        for r in (results if isinstance(results, list) else [])
+        if isinstance(r, dict)
+        and r.get("product_type") == product_type
+        and r.get("product_id")
+    }
+    items = []
+    for pid in record.get("product_ids", []):
+        row = rows.get(pid)
+        if row is None:
+            items.append({
+                "product_id": pid, "step": None, "tags": None,
+                "error": record.get("error", "unknown error"),
+            })
+        elif row.get("status") not in SUCCESS_STATUSES:
+            items.append(_pending_item(row))
+    return items
+
+
+def can_finish(item: dict) -> bool:
+    """True when the stored data is enough to finish the product."""
+    if item.get("step") == "publish":
+        return True  # tags were already set; nothing else is needed
+    return item.get("step") == "tags" and bool(item.get("tags"))
+
+
+def _finish_plan(step: str, auto_publish: bool, done: bool = False) -> str:
+    """Describe what finishing will do (or, with done, did) for a product
+    whose given step failed earlier."""
+    if step == "tags":
+        if auto_publish:
+            return "tags set and published" if done else "set tags and publish"
+        return (
+            "tags set, kept as a draft (no --publish)" if done
+            else "set tags, keep as a draft (no --publish)"
+        )
+    if auto_publish:
+        return "published" if done else "publish"
+    return (
+        "kept as a draft (tags already set, no --publish)" if done
+        else "keep as a draft (tags already set, no --publish)"
+    )
+
+
+def _update_result_row(
+    results: list, product_type: str, product_id: str, outcome: dict
+) -> list:
+    """Return results with the row of one product updated after finishing."""
+    updated = []
+    for row in results:
+        if (
+            isinstance(row, dict)
+            and row.get("product_type") == product_type
+            and row.get("product_id") == product_id
+        ):
+            if outcome["status"] in SUCCESS_STATUSES:
+                row = {
+                    k: v for k, v in row.items()
+                    if k not in ("step", "message", "tags")
+                }
+                row["status"] = outcome["status"]
+            else:
+                row = dict(
+                    row, status="error", step=outcome["step"],
+                    message=outcome["message"],
+                )
+        updated.append(row)
+    return updated
 
 
 def recorded_products(entry: dict) -> Optional[dict]:
@@ -160,15 +273,22 @@ def batch_publish(
         recursive: Recurse into sub-folders.
         force: Reprocess images (and product types) already in the manifest.
         auto_publish: If True, publish to Etsy; otherwise create drafts only.
+            Also decides whether an incomplete product is published when
+            it is finished.
         rate_limit_sec: Sleep between images to avoid API rate limits.
         dry_run: Skip all Printify calls, only run SEO locally. Never
-            writes or alters the manifest.
+            writes or alters the manifest; incomplete products are not
+            finished, only listed.
 
     Returns:
         Summary dict with processed/skipped/failed file lists. An image is
         "processed" only when every requested product type is done; an
         image with any failed or incomplete product type is in "failed"
         (its successful product types are still recorded in the manifest).
+        "finished" lists the existing incomplete products this run
+        completed, "would_finish" the ones a dry run would complete and
+        "incomplete" the ones that are still incomplete; each item has
+        file, product_type, product_id and action or error.
     """
     folder_path = Path(folder).expanduser().resolve()
     if not folder_path.is_dir():
@@ -197,11 +317,17 @@ def batch_publish(
 
     if not images:
         print("  No images found. Nothing to do.\n")
-        return {"processed": [], "skipped": [], "failed": []}
+        return {
+            "processed": [], "skipped": [], "failed": [],
+            "finished": [], "would_finish": [], "incomplete": [],
+        }
 
     processed: list[str] = []
     skipped: list[str] = []
     failed: list[dict] = []
+    finished: list[dict] = []      # incomplete products completed by this run
+    would_finish: list[dict] = []  # same, for a dry run
+    incomplete: list[dict] = []    # products that are still incomplete
 
     for i, img_path in enumerate(images, 1):
         rel = str(img_path.relative_to(folder_path))
@@ -219,7 +345,7 @@ def batch_publish(
                 print(f"[{i}/{len(images)}] {rel} — skipped (already in manifest)")
                 skipped.append(rel)
                 continue
-            recorded = known
+            recorded = dict(known)
             status_of = {
                 pt: (recorded.get(pt) or {}).get("status") for pt in product_types
             }
@@ -229,28 +355,149 @@ def batch_publish(
                 if status_of[pt] not in ("done", "incomplete")
             ]
 
-        blocked_errors = [
-            f"{pt}: product {', '.join((recorded.get(pt) or {}).get('product_ids', []))} "
-            f"already exists but is incomplete "
-            f"({(recorded.get(pt) or {}).get('error', 'unknown error')}); "
-            f"not recreated to avoid a duplicate — finish it in Printify "
-            f"(set tags / publish it there)"
-            for pt in blocked
-        ]
+        # Incomplete product types: finish what the stored data allows on
+        # the existing product; never create a second one.
+        pending = {
+            pt: pending_products(entry, pt, recorded[pt]) for pt in blocked
+        }
+        has_finishable = any(
+            can_finish(item) for items in pending.values() for item in items
+        )
+        header_printed = False
+        if has_finishable:
+            print(f"[{i}/{len(images)}] {rel} — finishing incomplete products")
+            header_printed = True
+        elif blocked and not todo:
+            print(f"[{i}/{len(images)}] {rel} — needs attention")
+            header_printed = True
+
+        blocked_errors: list[str] = []
+        unprinted: list[str] = []  # blocked errors not shown yet
+        new_results = list(entry.get("results", [])) if blocked else []
+        for pt in blocked:
+            rec = recorded[pt]
+            remaining: list[dict] = []
+            stuck: list[dict] = []  # cannot be finished from stored data
+            for item in pending[pt]:
+                pid = item["product_id"]
+                if not can_finish(item):
+                    stuck.append(item)
+                    remaining.append(item)
+                    continue
+                plan = _finish_plan(item["step"], auto_publish)
+                if dry_run:
+                    print(f"  [dry-run] would finish {pt} product {pid}: {plan}")
+                    would_finish.append({
+                        "file": rel, "product_type": pt,
+                        "product_id": pid, "action": plan,
+                    })
+                    continue
+                print(f"  finishing {pt} product {pid}: {plan}")
+                try:
+                    outcome = finish_product(
+                        product_id=pid,
+                        step=item["step"],
+                        tags=item.get("tags"),
+                        auto_publish=auto_publish,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    outcome = {"status": "error", "message": str(exc)}
+                if outcome.get("status") in SUCCESS_STATUSES:
+                    action = _finish_plan(item["step"], auto_publish, done=True)
+                    print(f"  ✓ FINISHED {pt}: product {pid} — {action}")
+                    finished.append({
+                        "file": rel, "product_type": pt,
+                        "product_id": pid, "action": action,
+                    })
+                else:
+                    outcome = {
+                        "status": "error",
+                        "step": outcome.get("step") or item["step"],
+                        "message": str(
+                            outcome.get("message") or "unknown error"
+                        ),
+                    }
+                    # Same stored data, new error; the step moves on to
+                    # "publish" when the tags went through this time.
+                    item = dict(
+                        item, step=outcome["step"], error=outcome["message"]
+                    )
+                    remaining.append(item)
+                    msg = (
+                        f"{pt}: product {pid} is still incomplete "
+                        f"({item['error']}); not recreated — the next run "
+                        f"will try to finish it again"
+                    )
+                    print(f"  ✗ STILL INCOMPLETE {msg}")
+                    blocked_errors.append(msg)
+                    incomplete.append({
+                        "file": rel, "product_type": pt,
+                        "product_id": pid, "error": item["error"],
+                    })
+                new_results = _update_result_row(new_results, pt, pid, outcome)
+
+            if stuck:
+                msg = (
+                    f"{pt}: product {', '.join(it['product_id'] for it in stuck)} "
+                    f"already exists but is incomplete "
+                    f"({'; '.join(str(it.get('error') or 'unknown error') for it in stuck)}); "
+                    f"not recreated to avoid a duplicate — finish it in Printify "
+                    f"(set tags / publish it there)"
+                )
+                blocked_errors.append(msg)
+                if header_printed:
+                    print(f"  ✗ {msg}")
+                else:
+                    unprinted.append(msg)
+                incomplete.extend(
+                    {
+                        "file": rel, "product_type": pt,
+                        "product_id": it["product_id"],
+                        "error": str(it.get("error") or "unknown error"),
+                    }
+                    for it in stuck
+                )
+
+            if dry_run:
+                continue
+            ids = list(rec.get("product_ids", []))
+            if remaining:
+                recorded[pt] = {
+                    "status": "incomplete",
+                    "product_ids": ids,
+                    "error": "; ".join(
+                        str(it.get("error") or "unknown error")
+                        for it in remaining
+                    ),
+                    "pending": remaining,
+                }
+            else:
+                recorded[pt] = {"status": "done", "product_ids": ids}
+
+        if has_finishable and not dry_run:
+            # Persist right away: the creation step below may still fail.
+            entry = dict(entry, results=new_results, products=recorded)
+            manifest["processed"][rel] = entry
+            save_manifest(manifest_path, manifest)
 
         if not todo:
             if blocked_errors:
-                print(f"[{i}/{len(images)}] {rel} — needs attention")
-                for msg in blocked_errors:
-                    print(f"  ✗ {msg}")
                 failed.append({"file": rel, "error": "; ".join(blocked_errors)})
+            elif has_finishable:
+                processed.append(rel)
             else:
                 print(f"[{i}/{len(images)}] {rel} — skipped (already in manifest)")
                 skipped.append(rel)
+            if (
+                has_finishable and not dry_run
+                and i < len(images) and rate_limit_sec > 0
+            ):
+                time.sleep(rate_limit_sec)
             continue
 
         hint = hints.get(rel) or hints.get(img_path.name) or seo_hint
-        print(f"[{i}/{len(images)}] {rel}")
+        if not header_printed:
+            print(f"[{i}/{len(images)}] {rel}")
         if hint:
             print(f"  hint: {hint!r}")
         if len(todo) < len(product_types):
@@ -314,13 +561,22 @@ def batch_publish(
             # Persist after each image so a crash doesn't lose progress.
             save_manifest(manifest_path, manifest)
 
-            errors = blocked_errors + [
+            new_errors = [
                 f"{pt}: {rec.get('error', 'unknown error')}"
                 for pt, rec in summary.items()
                 if rec["status"] != "done"
             ]
+            for pt, rec in summary.items():
+                # Created just now, but its tag/publish step failed.
+                for item in rec.get("pending", []):
+                    incomplete.append({
+                        "file": rel, "product_type": pt,
+                        "product_id": item["product_id"],
+                        "error": item["error"],
+                    })
+            errors = blocked_errors + new_errors
             if errors:
-                for msg in errors:
+                for msg in unprinted + new_errors:
                     print(f"  ✗ FAILED {msg}")
                 failed.append({"file": rel, "error": "; ".join(errors)})
             else:
@@ -339,6 +595,27 @@ def batch_publish(
         print(f"  Errors:")
         for f in failed:
             print(f"    - {f['file']}: {f['error']}")
+    if finished:
+        print(f"  Finished:  {len(finished)}  (existing incomplete products completed)")
+        for f in finished:
+            print(
+                f"    - {f['file']}: {f['product_type']} product "
+                f"{f['product_id']} — {f['action']}"
+            )
+    if would_finish:
+        print(f"  Would finish: {len(would_finish)}  (dry run — nothing was changed)")
+        for f in would_finish:
+            print(
+                f"    - {f['file']}: {f['product_type']} product "
+                f"{f['product_id']} — {f['action']}"
+            )
+    if incomplete:
+        print(f"  Still incomplete: {len(incomplete)}  (product exists, not recreated)")
+        for f in incomplete:
+            print(
+                f"    - {f['file']}: {f['product_type']} product "
+                f"{f['product_id']} — {f['error']}"
+            )
     print(f"  Manifest:  {manifest_path}")
     print(f"{'=' * 60}\n")
 
@@ -346,5 +623,8 @@ def batch_publish(
         "processed": processed,
         "skipped": skipped,
         "failed": failed,
+        "finished": finished,
+        "would_finish": would_finish,
+        "incomplete": incomplete,
         "manifest_path": str(manifest_path),
     }

@@ -157,6 +157,112 @@ class TestPartialFailure:
         assert bad.read_text(encoding="utf-8") == "{corrupt"
 
 
+# ── Finishing a product whose tag/publish step failed ────────────────
+
+class TestFinishProduct:
+    def test_failed_results_carry_the_tags_meant_to_be_set(
+        self, image, use_client
+    ):
+        client = use_client(tags={1}, publish={2})
+        results = _publish(image, tags=["one", "two"])
+        assert [r.get("step") for r in results] == ["tags", None, "publish"]
+        # exactly what the tag update sent / would have sent
+        assert results[2]["tags"] == client.tag_updates[1][1]
+        assert results[0]["tags"][:2] == ["one", "two"]
+        assert len(results[0]["tags"]) > 2  # merged with product defaults
+        assert "tags" not in results[1]
+
+    def test_tags_step_sets_tags_and_stays_draft(self, use_client):
+        client = use_client()
+        result = publisher.finish_product("p1", "tags", tags=["a", "b"])
+        assert result == {"product_id": "p1", "status": "created"}
+        assert client.tag_updates == [("p1", ["a", "b"])]
+        assert client.published == [] and client.created == []
+
+    def test_tags_step_then_publishes_when_asked(self, use_client):
+        client = use_client()
+        result = publisher.finish_product(
+            "p1", "tags", tags=["a"], auto_publish=True
+        )
+        assert result["status"] == "publishing"
+        assert client.tag_updates == [("p1", ["a"])]
+        assert client.published == ["p1"]
+
+    def test_publish_step_only_publishes(self, use_client):
+        client = use_client()
+        result = publisher.finish_product(
+            "p1", "publish", tags=["a"], auto_publish=True
+        )
+        assert result["status"] == "publishing"
+        assert client.tag_updates == [] and client.published == ["p1"]
+
+    def test_publish_step_without_publish_calls_nothing(self, use_client):
+        client = use_client()
+        result = publisher.finish_product("p1", "publish")
+        assert result == {"product_id": "p1", "status": "created"}
+        assert client.calls == {
+            "variants": 0, "create": 0, "tags": 0, "publish": 0,
+        }
+
+    def test_tag_failure_does_not_publish(self, use_client):
+        client = use_client(tags={1})
+        result = publisher.finish_product(
+            "p1", "tags", tags=["a"], auto_publish=True
+        )
+        assert result["status"] == "error" and result["step"] == "tags"
+        assert "tags boom" in result["message"]
+        assert client.published == []
+
+    def test_publish_failure_after_tags_reports_publish_step(self, use_client):
+        client = use_client(publish={1})
+        result = publisher.finish_product(
+            "p1", "tags", tags=["a"], auto_publish=True
+        )
+        assert result["status"] == "error" and result["step"] == "publish"
+        assert "publish boom" in result["message"]
+        assert client.tag_updates == [("p1", ["a"])]
+
+    def test_tags_step_without_tags_is_an_error_not_a_guess(self, use_client):
+        client = use_client()
+        result = publisher.finish_product("p1", "tags", auto_publish=True)
+        assert result["status"] == "error" and result["step"] == "tags"
+        assert client.tag_updates == [] and client.published == []
+
+    def test_batch_finishes_what_publish_design_left_incomplete(
+        self, image, use_client, tmp_path, monkeypatch
+    ):
+        # Real publish_design + finish_product behind batch_publish.
+        from pathlib import Path
+
+        from printify_etsy_automation import batch
+
+        folder = Path(image).parent / "designs"
+        folder.mkdir()
+        Path(image).rename(folder / "design.png")
+        client = use_client(tags={1})
+
+        first = batch.batch_publish(
+            str(folder), product_types=TYPES[:1], auto_publish=True,
+            rate_limit_sec=0,
+        )
+        assert [f["file"] for f in first["failed"]] == ["design.png"]
+        sent = client.created[0]["tags"]
+        assert sent
+
+        second = batch.batch_publish(
+            str(folder), product_types=TYPES[:1], auto_publish=True,
+            rate_limit_sec=0,
+        )
+        assert second["processed"] == ["design.png"]
+        assert len(client.created) == 1  # never a second product
+        assert client.tag_updates == [("prod1", sent)]
+        assert client.published == ["prod1"]
+        manifest = batch.load_manifest(folder / batch.MANIFEST_NAME)
+        assert manifest["processed"]["design.png"]["products"][TYPES[0]] == {
+            "status": "done", "product_ids": ["prod1"],
+        }
+
+
 # ── Fix C: tracking via registry, not tags/titles ────────────────────
 
 class TestTracking:

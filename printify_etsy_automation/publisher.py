@@ -108,7 +108,9 @@ def publish_design(
         ``product_type`` and ``status``: "created" / "publishing" on
         success, or "error" with ``message``, the failed ``step``
         ("variants", "prepare", "create", "tags" or "publish") and ``product_id`` if
-        the product had already been created. A failure on one product
+        the product had already been created (a "tags" / "publish" failure
+        also carries the ``tags`` that were meant to be set, so the product
+        can be finished later with ``finish_product``). A failure on one product
         never discards the results of the others. Only problems that occur
         before anything is created (bad arguments, image upload) raise.
     """
@@ -421,43 +423,118 @@ def publish_design(
             if seo_meta:
                 result["seo"] = seo_meta.as_dict()
 
-            # Printify's create endpoint silently drops tags —
-            # update them via PUT immediately after creation.
-            if final_tags:
-                try:
-                    client.update_product(product_id, tags=final_tags)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"  [error] Setting tags failed: {exc}")
-                    result["status"] = "error"
-                    result["step"] = "tags"
-                    result["message"] = (
-                        f"Product was created but setting tags failed "
-                        f"(not published): {exc}"
-                    )
-                    results.append(result)
-                    continue
-                print(f"  Tags set: {len(final_tags)}/{ETSY_MAX_TAGS}")
-
-            # Step 7: Publish to Etsy
-            if auto_publish:
-                print(f"  Publishing to Etsy...")
-                try:
-                    client.publish_product(product_id)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"  [error] Publishing failed: {exc}")
-                    result["status"] = "error"
-                    result["step"] = "publish"
-                    result["message"] = (
-                        f"Product was created but publishing failed: {exc}"
-                    )
-                    results.append(result)
-                    continue
-                result["status"] = "publishing"
-                print(f"  Product is being published to Etsy!")
+            # Tag update + publish. On failure the result records the step
+            # and the tags, so finish_product() can complete it later.
+            outcome = _tag_and_publish(
+                client, product_id, final_tags, auto_publish,
+                failure_prefix="Product was created but ",
+            )
+            result.update(outcome)
+            if outcome["status"] == "error":
+                result["tags"] = list(final_tags)
 
             results.append(result)
 
     return results
+
+
+def _tag_and_publish(
+    client,
+    product_id: str,
+    tags: list[str] | None,
+    auto_publish: bool,
+    set_tags: bool = True,
+    failure_prefix: str = "",
+) -> dict:
+    """Run the steps that follow product creation: tag update, then publish.
+
+    Returns ``{"status": "created"}`` (draft) or ``{"status": "publishing"}``
+    on success, or ``{"status": "error", "step": "tags" | "publish",
+    "message": ...}``. A failed tag update never publishes.
+    """
+    # Printify's create endpoint silently drops tags —
+    # update them via PUT after creation.
+    if set_tags and tags:
+        try:
+            client.update_product(product_id, tags=tags)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [error] Setting tags failed: {exc}")
+            return {
+                "status": "error",
+                "step": "tags",
+                "message": (
+                    f"{failure_prefix}setting tags failed "
+                    f"(not published): {exc}"
+                ),
+            }
+        print(f"  Tags set: {len(tags)}/{ETSY_MAX_TAGS}")
+
+    # Publish to Etsy
+    if auto_publish:
+        print(f"  Publishing to Etsy...")
+        try:
+            client.publish_product(product_id)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [error] Publishing failed: {exc}")
+            return {
+                "status": "error",
+                "step": "publish",
+                "message": f"{failure_prefix}publishing failed: {exc}",
+            }
+        print(f"  Product is being published to Etsy!")
+        return {"status": "publishing"}
+
+    return {"status": "created"}
+
+
+def finish_product(
+    product_id: str,
+    step: str,
+    tags: list[str] | None = None,
+    auto_publish: bool = False,
+    api_token: str = "",
+    shop_id: str = "",
+) -> dict:
+    """Finish an existing product whose tag update or publish step failed.
+
+    Never creates a product. ``step`` is the step that failed earlier:
+
+    * ``"tags"``: set ``tags``, then publish only if ``auto_publish``.
+    * ``"publish"``: publish only if ``auto_publish`` (tags are already
+      set, so without it nothing is called and the product is a draft).
+
+    Returns a dict with ``product_id`` and ``status``: "created" (draft,
+    tags set) or "publishing" on success, or "error" with the ``step``
+    that failed this time and a ``message``.
+    """
+    result: dict = {"product_id": product_id}
+    if step not in ("tags", "publish"):
+        result.update(
+            status="error", step=step,
+            message=f"Cannot finish a product that failed at step {step!r}.",
+        )
+        return result
+    if step == "tags" and not tags:
+        result.update(
+            status="error", step="tags",
+            message="Cannot set tags: no tags were stored for this product.",
+        )
+        return result
+
+    if step == "publish" and not auto_publish:
+        # Nothing left to do: tags are set and no publish was asked for.
+        result["status"] = "created"
+        return result
+
+    client = PrintifyClient(api_token=api_token, shop_id=shop_id)
+    outcome = _tag_and_publish(
+        client, product_id, tags, auto_publish, set_tags=(step == "tags"),
+    )
+    if outcome["status"] == "error":
+        # Same wording as publish_design, minus "Product was created but".
+        outcome["message"] = outcome["message"][:1].upper() + outcome["message"][1:]
+    result.update(outcome)
+    return result
 
 
 def _generate_ab_titles(
