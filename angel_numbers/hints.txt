@@ -1,10 +1,10 @@
-angel_111.png: angel number 111 new beginnings manifestation spiritual phone case
-angel_222.png: angel number 222 trust the process faith spiritual alignment phone case
-angel_333.png: angel number 333 mind body soul spiritual awakening phone case
-angel_444.png: angel number 444 protection guardian angel spiritual phone case
-angel_555.png: angel number 555 change transformation spiritual growth phone case
-angel_666.png: angel number 666 balance harmony spiritual alignment phone case
-angel_777.png: angel number 777 lucky spiritual enlightenment divine path phone case
-angel_888.png: angel number 888 abundance prosperity manifestation wealth phone case
-angel_999.png: angel number 999 completion letting go spiritual evolution phone case
-angel_1111.png: angel number 1111 make a wish manifestation spiritual awakening phone case
+angel_111.png: angel number 111 new beginnings manifestation spiritual
+angel_222.png: angel number 222 trust the process faith spiritual alignment
+angel_333.png: angel number 333 mind body soul spiritual awakening
+angel_444.png: angel number 444 protection guardian angel spiritual
+angel_555.png: angel number 555 change transformation spiritual growth
+angel_666.png: angel number 666 balance harmony spiritual alignment
+angel_777.png: angel number 777 lucky spiritual enlightenment divine path
+angel_888.png: angel number 888 abundance prosperity manifestation wealth
+angel_999.png: angel number 999 completion letting go spiritual evolution
+angel_1111.png: angel number 1111 make a wish manifestation spiritual awakening

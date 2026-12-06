@@ -1,6 +1,6 @@
-youre_doing_better.png: motivational quote phone case self care gift encouragement affirmation aesthetic minimalist
-slow_progress.png: motivational quote phone case self improvement mental health progress inspirational aesthetic
-rest_is_productive.png: self care phone case rest quote mindfulness burnout recovery wellness gift aesthetic
-keep_going.png: motivational quote phone case keep going encouragement inspirational gift never give up
-you_got_this.png: motivational quote phone case you got this confidence affirmation empowerment aesthetic gift
-one_day_at_a_time.png: motivational quote phone case mindfulness recovery mental health sobriety one day aesthetic
+youre_doing_better.png: motivational quote self care gift encouragement affirmation aesthetic minimalist
+slow_progress.png: motivational quote self improvement mental health progress inspirational aesthetic
+rest_is_productive.png: self care rest quote mindfulness burnout recovery wellness gift aesthetic
+keep_going.png: motivational quote keep going encouragement inspirational gift never give up
+you_got_this.png: motivational quote you got this confidence affirmation empowerment aesthetic gift
+one_day_at_a_time.png: motivational quote mindfulness recovery mental health sobriety one day aesthetic
