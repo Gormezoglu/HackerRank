@@ -24,3 +24,24 @@ DEFAULT_PRICE = int(os.getenv("DEFAULT_PRICE_CENTS", "2499"))  # price in cents
 TRACKING_REGISTRY_PATH = os.getenv("PRINTIFY_TRACKING_REGISTRY") or str(
     Path(__file__).resolve().parent.parent / "printify_tracking_registry.json"
 )
+
+# Printify v2 catalog API (per-method shipping costs).
+PRINTIFY_BASE_URL_V2 = "https://api.printify.com/v2"
+
+# ── Etsy (read-only shipping audit) ──────────────────────────────────
+# ETSY_KEYSTRING is the app's public keystring (the OAuth client_id).
+# ETSY_SHARED_SECRET is optional: when unset the x-api-key header is sent as
+# "<keystring>:proxy-injected" and a network proxy is expected to replace it.
+ETSY_KEYSTRING = os.getenv("ETSY_KEYSTRING", "")
+ETSY_SHARED_SECRET = os.getenv("ETSY_SHARED_SECRET", "")
+ETSY_REDIRECT_URI = (
+    os.getenv("ETSY_REDIRECT_URI") or "http://localhost:3742/callback"
+)
+# OAuth tokens and the in-progress authorization live in their own local
+# files (mode 0600, git-ignored), never in .env.
+ETSY_TOKEN_PATH = os.getenv("ETSY_TOKEN_PATH") or str(
+    Path(__file__).resolve().parent.parent / ".etsy_tokens.json"
+)
+ETSY_PENDING_PATH = os.getenv("ETSY_PENDING_PATH") or str(
+    Path(__file__).resolve().parent.parent / ".etsy_oauth_pending.json"
+)

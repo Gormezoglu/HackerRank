@@ -14,3 +14,8 @@ venv/
 # start from a fresh clone, so an ignored file would be lost); only its lock
 # file is ignored. See printify_etsy_automation/registry.py.
 printify_tracking_registry.json.lock
+
+# Etsy OAuth tokens and the in-progress authorization (local secrets, 0600).
+# See printify_etsy_automation/etsy_auth.py.
+.etsy_tokens.json*
+.etsy_oauth_pending.json*

@@ -6,7 +6,16 @@ from pathlib import Path
 
 import requests
 
-from .config import PRINTIFY_API_TOKEN, PRINTIFY_BASE_URL, PRINTIFY_SHOP_ID
+from .config import (
+    PRINTIFY_API_TOKEN,
+    PRINTIFY_BASE_URL,
+    PRINTIFY_BASE_URL_V2,
+    PRINTIFY_SHOP_ID,
+)
+
+# Shipping methods of the v2 catalog shipping endpoint.
+SHIPPING_METHODS = ("standard", "economy", "priority", "express")
+READ_TIMEOUT = 30  # seconds, for the read-only audit calls
 
 
 class PrintifyClient:
@@ -30,9 +39,11 @@ class PrintifyClient:
                 "Add it to your .env file or pass it directly."
             )
 
-    def _request(self, method: str, endpoint: str, **kwargs) -> dict:
+    def _request(
+        self, method: str, endpoint: str, *, base_url: str = "", **kwargs
+    ) -> dict:
         self._check_config()
-        url = f"{self.base_url}{endpoint}"
+        url = f"{base_url or self.base_url}{endpoint}"
         resp = self.session.request(method, url, **kwargs)
         if not resp.ok:
             raise RuntimeError(
@@ -170,6 +181,28 @@ class PrintifyClient:
             params={"page": page, "limit": limit},
         )
 
+    def list_all_products(self, limit: int = 50) -> list[dict]:
+        """Every product in the shop, following last_page."""
+        shop_id = self.resolve_shop_id()
+        products: list[dict] = []
+        page = 1
+        while True:
+            result = self._request(
+                "GET",
+                f"/shops/{shop_id}/products.json",
+                params={"page": page, "limit": limit},
+                timeout=READ_TIMEOUT,
+            )
+            data = result.get("data", [])
+            products.extend(data)
+            try:
+                last_page = int(result.get("last_page") or page)
+            except (TypeError, ValueError):
+                last_page = page
+            if not data or page >= last_page:
+                return products
+            page += 1
+
     def update_product(self, product_id: str, **fields) -> dict:
         """Update a product's fields (title, description, tags, variants, etc.)."""
         shop_id = self.resolve_shop_id()
@@ -218,3 +251,28 @@ class PrintifyClient:
             "GET",
             f"/catalog/blueprints/{blueprint_id}/print_providers/{print_provider_id}/variants.json",
         )
+
+    def get_shipping_costs(
+        self, blueprint_id: int, print_provider_id: int, method: str = "standard"
+    ) -> list[dict]:
+        """Per-variant, per-country shipping costs for one shipping method.
+
+        Read-only v2 catalog call. Returns the "data" rows (each with
+        attributes.country.code, attributes.shippingCost.firstItem /
+        additionalItems); an empty list when the provider does not offer
+        the method.
+        """
+        if method not in SHIPPING_METHODS:
+            raise ValueError(
+                f"Unknown shipping method {method!r}; "
+                f"expected one of {', '.join(SHIPPING_METHODS)}."
+            )
+        result = self._request(
+            "GET",
+            f"/catalog/blueprints/{blueprint_id}/print_providers/"
+            f"{print_provider_id}/shipping/{method}.json",
+            base_url=PRINTIFY_BASE_URL_V2,
+            timeout=READ_TIMEOUT,
+        )
+        data = result.get("data") if isinstance(result, dict) else None
+        return data or []
