@@ -90,8 +90,12 @@ def _cost(row, key):
         return None, None
 
 
-def summarize_printify(rows, country: str):
+def summarize_printify(rows, country: str, variant_ids=None):
     """Printify's cost range for a country across the provider's variants.
+
+    When ``variant_ids`` is given, only those variants' rows are used (the
+    variants the products actually sell); if none of them has a row, all
+    rows are used rather than reporting nothing.
 
     Uses the country's own rows, else the REST_OF_THE_WORLD rows. Returns
     None when the method is not offered for that country.
@@ -105,6 +109,13 @@ def summarize_printify(rows, country: str):
             return ""
 
     rows = [r for r in (rows or []) if isinstance(r, dict)]
+    if variant_ids:
+        wanted = {str(v) for v in variant_ids}
+        own = [
+            r for r in rows
+            if str((r.get("attributes") or {}).get("variantId")) in wanted
+        ]
+        rows = own or rows
     picked, kind = [r for r in rows if code(r) == country], "country"
     if not picked:
         picked, kind = [r for r in rows if code(r) == REST_OF_WORLD], "rest_of_world"
@@ -273,6 +284,10 @@ def build_audit(printify, etsy, countries=DEFAULT_COUNTRIES,
                 "etsy_listing_id": str(external.get("id")),
                 "etsy_url": external.get("handle"),
                 "economy_enabled": bool(product.get("is_economy_shipping_enabled")),
+                "enabled_variant_ids": [
+                    v.get("id") for v in (product.get("variants") or [])
+                    if isinstance(v, dict) and v.get("is_enabled")
+                ],
                 "profile_source": source,
                 "etsy_listing_profile_id": etsy_id,
                 "printify_profile_id": printify_id,
@@ -298,6 +313,7 @@ def build_audit(printify, etsy, countries=DEFAULT_COUNTRIES,
         members = group["products"]
         profile = profiles.get(profile_id) if profile_id else None
         economy_count = sum(1 for m in members if m["economy_enabled"])
+        sold_variants = {v for m in members for v in m["enabled_variant_ids"]}
         disagreeing = [m["id"] for m in members if m["profile_disagreement"]]
         flags, notes = [], []
 
@@ -360,8 +376,8 @@ def build_audit(printify, etsy, countries=DEFAULT_COUNTRIES,
             _country_entry(
                 country,
                 profile,
-                summarize_printify(standard_rows, country),
-                summarize_printify(economy_rows, country),
+                summarize_printify(standard_rows, country, sold_variants),
+                summarize_printify(economy_rows, country, sold_variants),
                 threshold,
             )
             for country in countries

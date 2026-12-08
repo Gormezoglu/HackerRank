@@ -24,9 +24,11 @@ class FakeSession:
         self.handler = handler
         self.calls = []
 
-    def get(self, url, params=None, headers=None, timeout=None):
+    def get(self, url, params=None, headers=None, timeout=None,
+            allow_redirects=True):
         self.calls.append(
-            {"url": url, "params": params, "headers": headers, "timeout": timeout}
+            {"url": url, "params": params, "headers": headers,
+             "timeout": timeout, "allow_redirects": allow_redirects}
         )
         return self.handler(url, params or {})
 
@@ -86,6 +88,7 @@ def test_every_request_has_api_key_and_timeout():
     for call in session.calls:
         assert call["headers"]["x-api-key"] == "keystr:proxy-injected"
         assert call["timeout"]
+        assert call["allow_redirects"] is False
 
 
 def test_shipping_profiles_use_embedded_destinations_and_upgrades():

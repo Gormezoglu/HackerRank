@@ -50,7 +50,7 @@ def _tokens(n=1, **extra):
         "refresh_token": f"111.refresh{n}",
         "token_type": "Bearer",
         "expires_in": 3600,
-        "scope": "shops_r listings_r",
+        "scope": "shops_r",
         **extra,
     }
 
@@ -96,7 +96,7 @@ class TestStart:
         assert q["redirect_uri"] == "http://localhost:3742/callback"
         assert q["code_challenge_method"] == "S256"
         scopes = q["scope"].split()
-        assert scopes == ["shops_r", "listings_r"]
+        assert scopes == ["shops_r"]
         assert all(s.endswith("_r") for s in scopes)
 
         pending = json.loads(open(config.ETSY_PENDING_PATH).read())
@@ -147,7 +147,7 @@ class TestFinish:
         assert stored["access_token"] == "111.access1"
         assert stored["refresh_token"] == "111.refresh1"
         assert before + 3590 <= stored["expires_at"] <= time.time() + 3600
-        assert status["authorized"] and status["scope"] == "shops_r listings_r"
+        assert status["authorized"] and status["scope"] == "shops_r"
         assert "111." not in json.dumps(status)
         # state is single use
         assert not os.path.exists(config.ETSY_PENDING_PATH)
@@ -279,7 +279,7 @@ class TestRefresh:
             "access_token": "111.access1",
             "refresh_token": "111.refresh1",
             "expires_at": time.time() + expires_in,
-            "scope": "shops_r listings_r",
+            "scope": "shops_r",
             "refresh_token_obtained_at": int(time.time()),
         })
 

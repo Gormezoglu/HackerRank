@@ -52,13 +52,13 @@ class EtsyClient:
         url = f"{API_BASE_URL}{path}"
         resp = self.session.get(
             url, params=params, headers=self._headers(self._token()),
-            timeout=REQUEST_TIMEOUT,
+            timeout=REQUEST_TIMEOUT, allow_redirects=False,
         )
         if resp.status_code == 401:
             # The token may have been revoked or expired early: refresh once.
             resp = self.session.get(
                 url, params=params, headers=self._headers(self._refresh()),
-                timeout=REQUEST_TIMEOUT,
+                timeout=REQUEST_TIMEOUT, allow_redirects=False,
             )
         if resp.status_code in (401, 403):
             detail = self._error_text(resp)

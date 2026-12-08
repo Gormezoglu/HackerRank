@@ -26,7 +26,7 @@ import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import requests
 
@@ -38,8 +38,7 @@ TOKEN_URL = "https://openapi.etsy.com/v3/public/oauth/token"
 # Read-only scopes (names from the spec's security requirements):
 #   shops_r    getMe, getShopShippingProfiles (+destinations/upgrades),
 #              getListingsShippingByListingIds
-#   listings_r the shop's own inactive / draft / expired listings
-SCOPES = ("shops_r", "listings_r")
+SCOPES = ("shops_r",)
 
 REQUEST_TIMEOUT = 30  # seconds, every HTTP request
 REFRESH_SKEW = 120  # refresh when the access token has less than this left
@@ -152,7 +151,8 @@ def build_authorization_url(state: str, challenge: str, redirect_uri: str) -> st
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
-        }
+        },
+        quote_via=quote,  # Etsy documents %20 between scopes, not "+"
     )
 
 
@@ -262,6 +262,7 @@ def _token_request(data: dict) -> dict:
             "Content-Type": "application/x-www-form-urlencoded",
         },
         timeout=REQUEST_TIMEOUT,
+        allow_redirects=False,  # never forward x-api-key to another host
     )
     try:
         body = resp.json()

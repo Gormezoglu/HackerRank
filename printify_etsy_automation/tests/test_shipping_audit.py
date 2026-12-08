@@ -180,6 +180,15 @@ class TestSummarizePrintify:
         assert (s["additional_min"], s["additional_max"]) == (Decimal("1.09"), Decimal("2.09"))
         assert s["varies"]
 
+    def test_only_the_sold_variants_are_counted(self):
+        rows = [cost_row("CA", 939, 109, 1), cost_row("CA", 1239, 209, 2)]
+        s = summarize_printify(rows, "CA", variant_ids=[1])
+        assert (s["first_min"], s["first_max"]) == (Decimal("9.39"), Decimal("9.39"))
+        assert not s["varies"]
+        # Unknown variant ids fall back to every row instead of nothing.
+        s = summarize_printify(rows, "CA", variant_ids=[99])
+        assert s["first_max"] == Decimal("12.39")
+
     def test_rest_of_world_fallback(self):
         s = summarize_printify(STANDARD[(10, 20, "standard")], "AU")
         assert s["row"] == "rest_of_world" and s["first_min"] == Decimal("15.00")
